@@ -3828,3 +3828,5 @@ T339 证据纠正：八个缺 CSV 目录共 965 张交付位图，递归核查�
 **T340/T341（用户要求同步作图上下文上限并彻查 venv 沙箱失败）**：T340 将用户配置示例的 drawing.context_limit=256000 同步进内嵌初始化模板与配置加载缺省值；显式 0 继续保留旧含义，平台窗口更小时取较小值。回归覆盖字段缺席、空 drawing 块、显式 0、自定义值和模型上限；两份模板一致性测试通过。
 
 T341 经真实失败复现、ldd、ELF RUNPATH 和沙箱内 LD_DEBUG=libs 查证：宿主 libpython 存在且能运行，库目录里的文件是相对软链；代码绑定软链所在目录及 EvalSymlinks 的最终物理目录，却遗漏相对软链目标的字面目录。安装前缀的目录别名在沙箱中没有重建，库因此断链；不是需要重装 Python。linkChainDirs 现在包含链终点的字面目录，sharedLibDirs 对依赖库也逐跳收集，再由原有逻辑绑定物理目录。中立路径别名测试钉住该缺陷，真实 system/venv 沙箱回归通过，venv 的 sys.prefix 与 setuptools 导入均正常。诊断脚本和动态加载器原始输出留在未跟踪临时区。最终使用仓库内可写 XDG_CACHE_HOME 运行 `GOCACHE=/tmp/dsh-gocache go test ./internal/...` 全部通过，无跳过筛选；CLI 构建与 cmd/docvision 测试通过，配置示例与内嵌模板逐字节一致。
+
+**T342（长中文上传 ID 的 UTF-8 截断）**：已有 dataIDForUpload 使用 111 字节可读前缀加分隔符及 16 位哈希，但直接切片可能留下半个多字节字符。encoding/json 为每个残缺字节写入 U+FFFD，128 字节内存 ID 经请求序列化后可增长到 130–134 字节，API 因而拒绝。将前缀末端退到 utf8.RuneStart，不改原文件名、状态文件命名、batch_id 恢复与结果输出目录；短 ID 和原本截在完整字符处的长 ID 保持原值。回归测试覆盖二、三、四字节字符的全部边界偏移、JSON 编解码，以及 httptest 服务实际收到的 files.data_id 长度与原 name 字段。新增测试在修复前稳定失败、修复后通过，不访问外部 API 或上传真实资料。`GOCACHE=/tmp/dsh-gocache go test ./internal/...` 全部通过，CLI 构建成功；按现有约定只提交源码，不部署运行二进制或修改用户配置。

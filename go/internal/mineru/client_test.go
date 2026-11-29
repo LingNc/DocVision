@@ -1,8 +1,16 @@
 package mineru
 
 import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"mineru-tools/internal/config"
 )
 
 // dataIDForUpload derives the value sent to the MinerU API as
@@ -70,11 +78,79 @@ func TestDataIDForUpload_Unique(t *testing.T) {
 	}
 }
 
-// TestDataIDForUpload_RealisticBugCase mirrors the kind of filename
-// from the original bug report (a long Chinese stem with a duplicated
-// title and a "_part" suffix) to lock the fix to the user-visible
-// scenario. The stem is repeated to push it well past the 128-char
-// cap and exercise the shortening path.
+// TestDataIDForUpload_UTF8Boundary checks the value after JSON encoding too:
+// encoding/json replaces an incomplete rune, which can exceed the byte limit.
+func TestDataIDForUpload_UTF8Boundary(t *testing.T) {
+	for _, unit := range []string{"é", "中", "😀"} {
+		for offset := 0; offset < len(unit); offset++ {
+			t.Run(fmt.Sprintf("%s/offset%d", unit, offset), func(t *testing.T) {
+				stem := strings.Repeat("a", offset) + strings.Repeat(unit, 140)
+				got := dataIDForUpload(stem)
+				if !utf8.ValidString(got) {
+					t.Errorf("invalid UTF-8 ID: %q", got)
+				}
+				raw, err := json.Marshal(got)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var decoded string
+				if err := json.Unmarshal(raw, &decoded); err != nil {
+					t.Fatal(err)
+				}
+				if decoded != got || len(decoded) > dataIDMaxLen {
+					t.Errorf("JSON changed ID or exceeded byte limit: before=%d after=%d", len(got), len(decoded))
+				}
+			})
+		}
+	}
+}
+
+func TestRequestUploadURL_UTF8DataID(t *testing.T) {
+	stem := "a" + strings.Repeat("中", 60) + "_part1"
+	fileName := stem + ".pdf"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/file-urls/batch" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		var body struct {
+			Files []struct {
+				Name   string `json:"name"`
+				DataID string `json:"data_id"`
+			} `json:"files"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if len(body.Files) != 1 {
+			t.Errorf("got %d files, want 1", len(body.Files))
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		file := body.Files[0]
+		if file.Name != fileName {
+			t.Errorf("upload filename changed: %q", file.Name)
+		}
+		if len(file.DataID) > dataIDMaxLen || strings.ContainsRune(file.DataID, utf8.RuneError) {
+			t.Errorf("invalid ID received by API: %d bytes, %q", len(file.DataID), file.DataID)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"code":0,"data":{"batch_id":"test-batch","file_urls":["https://upload.invalid/test"]}}`)
+	}))
+	defer server.Close()
+	client := NewClient(config.MinerUConfig{APIBaseURL: server.URL})
+	url, batch, err := client.requestUploadURL(fileName, stem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if url != "https://upload.invalid/test" || batch != "test-batch" {
+		t.Fatalf("unexpected upload URL/batch: %q %q", url, batch)
+	}
+}
+
 func TestDataIDForUpload_RealisticBugCase(t *testing.T) {
 	stem := strings.Repeat("新时代中国特色社会主义思想概论", 8) + "_part1"
 	if len(stem) <= dataIDMaxLen {

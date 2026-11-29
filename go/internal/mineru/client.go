@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"mineru-tools/internal/config"
 	"mineru-tools/pkg/util"
@@ -140,9 +141,14 @@ func dataIDForUpload(stem string) string {
 	}
 	sum := sha256.Sum256([]byte(stem))
 	suffix := hex.EncodeToString(sum[:])[:dataIDForStemHashLen]
-	// Reserve room for a single "_" separator and the hex suffix.
-	prefix := stem[:dataIDMaxLen-dataIDForStemHashLen-1]
-	return prefix + "_" + suffix
+	// Reserve room for "_" and the suffix, then retreat to a rune boundary.
+	// Cutting a UTF-8 sequence makes encoding/json replace its bytes with
+	// U+FFFD, so the ID received by the API can exceed our byte limit.
+	end := dataIDMaxLen - dataIDForStemHashLen - 1
+	for end > 0 && !utf8.RuneStart(stem[end]) {
+		end--
+	}
+	return stem[:end] + "_" + suffix
 }
 
 // requestUploadURL POSTs to /file-urls/batch to obtain a presigned
