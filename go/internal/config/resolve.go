@@ -178,8 +178,16 @@ func semanticChecks(cfg *Config) []string {
 		}
 	}
 	req(strings.TrimSpace(cfg.Mineru.APIBaseURL) != "", "mineru.api_base_url 不能为空")
-	req(strings.TrimSpace(cfg.Mineru.Token) != "", "mineru.token 不能为空")
-	req(!strings.Contains(cfg.Mineru.Token, "YOUR-"), "mineru.token 仍是占位符，请填入真实 token")
+	tokens := cfg.Mineru.APITokens()
+	req(len(tokens) > 0, "mineru.token/tokens 至少配置一个有效 token")
+	for _, token := range tokens {
+		msg := "mineru.token/tokens 仍是占位符，请填入真实 token"
+		if len(cfg.Mineru.Tokens) == 0 {
+			msg = "mineru.token 仍是占位符，请填入真实 token"
+		}
+		req(!strings.Contains(token, "YOUR-"), msg)
+	}
+	req(cfg.Mineru.QueueRotateAfter >= 0, "mineru.queue_rotate_after 不能为负")
 	req(cfg.Mineru.PollInterval >= 1, "mineru.poll_interval 必须 >= 1")
 	req(cfg.Mineru.MaxConcurrent >= 1, "mineru.max_concurrent 必须 >= 1")
 	text := cfg.Models[defaultModelKey]

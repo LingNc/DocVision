@@ -5,6 +5,9 @@
 
 | 配置项 | 说明 | 默认值 |
 |--------|------|--------|
+| `mineru.token` | 兼容旧单凭据；非空时作为池第一项 | 空（与 tokens 至少配置一项） |
+| `mineru.tokens` | 有序 token 列表，与旧 token 合并后去空、去重；当前选择持续用于新任务 | 空列表 |
+| `mineru.queue_rotate_after` | 整体连续 pending 排队达到此秒数后全局切下一个 token，末尾回首；0 关闭，详见 [MinerU 用法](usage.md) | 600 |
 | `mineru.max_pages_per_part` | 单个文件分片最大页数（PDF 和 DOCX） | 200 |
 | `mineru.max_size_mb` | 单个文件分片最大大小（MB） | 200 |
 | `mineru.max_concurrent` | MinerU API 并发数 | 5 |

@@ -50,25 +50,36 @@ var stateLabels = map[string]string{
 // to the MinerU API. It is safe for concurrent use; the underlying
 // *http.Client and the chunked uploader are stateless w.r.t. each call.
 type MinerUClient struct {
-	cfg     config.MinerUConfig
-	http    *http.Client
-	baseURL string
-	headers http.Header
+	cfg             config.MinerUConfig
+	http            *http.Client
+	baseURL         string
+	headers         http.Header
+	pool            *tokenPool
+	tokenID         string
+	tokenGeneration uint64
+	now             func() time.Time
+	sleep           func(time.Duration)
 }
 
 // NewClient builds a MinerUClient from a config.MinerUConfig. The
 // returned client reuses one *http.Client for the lifetime of the
 // process so that connection pooling works as expected.
 func NewClient(cfg config.MinerUConfig) *MinerUClient {
+	pool := newTokenPool(cfg.APITokens())
+	initial := pool.initial()
 	return &MinerUClient{
-		cfg: cfg,
+		pool:    pool,
+		tokenID: initial.id,
+		now:     time.Now,
+		sleep:   time.Sleep,
+		cfg:     cfg,
 		http: &http.Client{
 			Timeout: 0, // per-request timeouts are set explicitly
 		},
 		baseURL: strings.TrimRight(cfg.APIBaseURL, "/"),
 		headers: http.Header{
 			"Content-Type":  {"application/json"},
-			"Authorization": {"Bearer " + cfg.Token},
+			"Authorization": {"Bearer " + initial.secret},
 		},
 	}
 }
@@ -94,7 +105,7 @@ func (c *MinerUClient) CreateUploadTask(filePath string) (string, error) {
 		if err != nil {
 			consolePrintf("[%s] 创建任务异常 (%d/%d): %v\n", fileName, attempt, maxUploadRetries, err)
 			if attempt < maxUploadRetries {
-				time.Sleep(retrySleep)
+				c.sleep(retrySleep)
 				continue
 			}
 			return "", err
@@ -103,7 +114,7 @@ func (c *MinerUClient) CreateUploadTask(filePath string) (string, error) {
 		if err := c.chunkedUpload(fileName, uploadURL, filePath, fileSize); err != nil {
 			consolePrintf("[%s] 上传异常 (%d/%d): %v\n", fileName, attempt, maxUploadRetries, err)
 			if attempt < maxUploadRetries {
-				time.Sleep(retrySleep)
+				c.sleep(retrySleep)
 				continue
 			}
 			return "", err
@@ -407,7 +418,11 @@ func (c *MinerUClient) PollBatchWithDisplay(
 	info *TaskInfo,
 	jsonPath, outputDir string,
 ) (bool, bool) {
-	start := time.Now()
+	outcome := c.pollBatchWithDisplay(fileName, batchID, info, jsonPath, outputDir, c.now())
+	return outcome == pollDone, outcome == pollTimedOut
+}
+
+func (c *MinerUClient) pollBatchWithDisplay(fileName, batchID string, info *TaskInfo, jsonPath, outputDir string, start time.Time) pollOutcome {
 	lastLog := start
 	logInterval := time.Duration(c.cfg.LogPollInterval) * time.Second
 	if logInterval <= 0 {
@@ -419,22 +434,46 @@ func (c *MinerUClient) PollBatchWithDisplay(
 	var lastProgress *ExtractProgress
 	var lastValidProgress *ExtractProgress
 
-	saveState := func() {
+	saveState := func() bool {
 		if err := util.AtomicWriteJSON(jsonPath, info); err != nil {
 			consolePrintf("[%s] 写入任务状态失败: %v\n", fileName, err)
+			return false
 		}
+		return true
 	}
 
 	for {
+		elapsed := int(c.now().Sub(start).Seconds())
+		if c.cfg.PollTimeout > 0 && elapsed >= c.cfg.PollTimeout {
+			consolePrintf("[%s] 轮询超时 (%ds)，保留当前任务供续跑\n", fileName, c.cfg.PollTimeout)
+			return pollTimedOut
+		}
 		result, _ := c.GetBatchResults(batchID)
-		items := result.Data.ExtractResult
-		if len(items) == 0 {
-			time.Sleep(time.Duration(c.cfg.PollInterval) * time.Second)
+		var items []ExtractResultItem
+		if result != nil {
+			items = result.Data.ExtractResult
+		}
+		if result == nil || result.Code != 0 || len(items) == 0 {
+			c.sleep(time.Duration(c.cfg.PollInterval) * time.Second)
 			continue
 		}
 		item := items[0]
 		state := item.State
-		elapsed := int(time.Since(start).Seconds())
+		elapsed = int(c.now().Sub(start).Seconds())
+
+		previousSince := info.PendingSince
+		if c.updateQueueState(info, item, c.now()) && !saveState() {
+			return pollFailed
+		}
+		pending := state == "pending" && !info.ProcessingStarted
+		_, migrate, poolErr := c.pool.observeQueue(c.credential(), batchID, pending, previousSince, c.now(), time.Duration(c.cfg.QueueRotateAfter)*time.Second)
+		if poolErr != nil {
+			consolePrintf("[%s] 保存 token 池状态失败: %v\n", fileName, poolErr)
+			return pollFailed
+		}
+		if migrate {
+			return pollRotate
+		}
 
 		progress := item.ExtractProgress
 		current := progress
@@ -455,7 +494,7 @@ func (c *MinerUClient) PollBatchWithDisplay(
 			pagesDelta >= c.cfg.ProgressThreshold ||
 			state == "done" || state == "failed"
 
-		now := time.Now()
+		now := c.now()
 		if significant {
 			switch state {
 			case "done":
@@ -503,17 +542,17 @@ func (c *MinerUClient) PollBatchWithDisplay(
 					info.Status = "failed"
 					info.LastError = "没有下载链接"
 					saveState()
-					return false, false
+					return pollFailed
 				}
 				folderName := info.OutputFolder
 				if err := c.DownloadAndExtract(fileName, zipURL, outputDir, folderName); err != nil {
 					info.Status = "failed"
 					info.LastError = "下载解压失败"
 					saveState()
-					return false, false
+					return pollFailed
 				}
 				consolePrintf("[%s] ✓ 已完成并下载\n", fileName)
-				return true, false
+				return pollDone
 			}
 			if state == "failed" {
 				errMsg := item.ErrMsg
@@ -523,7 +562,7 @@ func (c *MinerUClient) PollBatchWithDisplay(
 				info.Status = "failed"
 				info.LastError = errMsg
 				saveState()
-				return false, false
+				return pollFailed
 			}
 		} else if now.Sub(lastLog) >= logInterval {
 			label := stateLabels[state]
@@ -547,14 +586,7 @@ func (c *MinerUClient) PollBatchWithDisplay(
 			lastProgress = &cp
 		}
 
-		// Timeout check (0 = no limit, matches the Python reference).
-		if c.cfg.PollTimeout > 0 && elapsed >= c.cfg.PollTimeout {
-			consolePrintf("\n[%s] [错误] 轮询超时 (%ds)\n", fileName, c.cfg.PollTimeout)
-			consolePrintf("[%s] 任务仍在运行，建议稍后重新运行脚本继续等待\n", fileName)
-			return false, true
-		}
-
-		time.Sleep(time.Duration(c.cfg.PollInterval) * time.Second)
+		c.sleep(time.Duration(c.cfg.PollInterval) * time.Second)
 	}
 }
 

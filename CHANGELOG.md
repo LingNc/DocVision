@@ -5,6 +5,7 @@
 
 ## [Unreleased]
 ### Changed
+- **MinerU token 全局循环池（T343）**：兼容旧 `mineru.token` 并新增有序 `mineru.tokens`；当前 token 持续用于新任务，整体连续 pending 达 `queue_rotate_after`（默认600秒、0关闭）后顺序轮换、末尾回首，新任务加入不重置排队时钟。旧 pending 跟进重传，已开始解析的任务保留原凭据。池当前选择及任务归属以指纹/代次持久化，支持重启和配置重排，不保存密钥明文；旧批次未取消，可能继续消耗额度。新增本地 HTTP 完整循环、全局计时、并发切换与续跑回归。
 - **作图上下文默认封顶 256000 tokens（T340）**：同步配置示例、内嵌初始化模板及配置加载时的缺省值；模型上限更小时仍取较小值，显式写 0 保留旧语义。
 - **LuaDraw 矢量图绘制（P81）**：作图会话改写 `figure.lua`，支持官方 luadraw 环境 TeX；真实探测后优先 LuaLaTeX，不可用时用内嵌独立 Lua 脚本转 TikZ 再由 XeLaTeX/pdfLaTeX 编译。随程序内嵌 LuaDraw 3.7 运行库和手册，`luadraw_doc` 提供文档搜索/源码导航/PDF 裁图与高频段落共享缓存。交付可编辑 Lua/TeX 与生成 TikZ，后续全书仍使用原引擎，旧成品与旧 TikZ 会话保留。
 ### Fixed

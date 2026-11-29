@@ -12,12 +12,14 @@
 #   3. 未知键不生效：拼错一个键名不会有任何报错，启动时只会给一行"未知配置键"
 #      告警（`docvision setup` 保存时会把它拦下来）。
 
-config_version: 25
+config_version: 26
 
 # MinerU API Configuration
 mineru:
   api_base_url: "https://mineru.net/api/v4"
-  token: "YOUR-MINERU-TOKEN-HERE"
+  token: "YOUR-MINERU-TOKEN-HERE"  # 兼容旧配置；也可留空并使用 tokens
+  tokens: []                    # 可选 token 池；旧 token 后按顺序组成全局池，空列表合法
+  queue_rotate_after: 600       # 连续排队超过此秒数轮换；0 = 禁用
   model_version: "vlm"         # pipeline, vlm, or MinerU-HTML
   is_ocr: true                 # 启用 OCR 以获得最佳效果
   enable_formula: true

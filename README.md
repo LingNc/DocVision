@@ -26,7 +26,7 @@ PDF 文件 -> 分割 -> MinerU API 解析 -> 整理文件 -> AI 图片转文本 
 ## 环境要求
 
 - **Go 1.25+**（见 `go/go.mod`；模块在 `go/`）；历史 Python 版本已归档，不再维护
-- **MinerU API token**（[mineru.net](https://mineru.net)），在配置里填 `mineru.token`
+- **MinerU API token**（[mineru.net](https://mineru.net)），在配置里填 `mineru.token`；token 池与排队轮换行为见 [MinerU 用法](docs/usage.md)
 - **AI 模型**：任何 OpenAI 兼容的 Chat Completions 端点、Anthropic Messages API 端点或 OpenAI Responses API 端点（`models.*.api: openai|anthropic|responses`），在 `models:` 注册表里配置
 - **可选**：[Mermaid CLI](https://github.com/mermaid-js/mermaid-cli)（校验 Mermaid 图，需 Node.js/npm）；`docvision latex` 的 TeX/Poppler 与 LuaDraw 编译工具要求见 [LaTeX 输出](docs/latex.md)。
 
@@ -62,7 +62,7 @@ cp config.example.yaml config.yaml
 
 编辑 `config.yaml`，至少填两处：
 
-- `mineru.token`：MinerU API token（从 [mineru.net](https://mineru.net) 获取）
+- `mineru.token`：兼容旧配置的 MinerU API token（从 [mineru.net](https://mineru.net) 获取）；也可配置 `mineru.tokens` 池，详见 [MinerU 用法](docs/usage.md)
 - `models.text`：基础流程的默认模型（**必填**，`base_url` / `api_key` / `model`）；其余专用 AI（classifier/drawing/style/chapter/convert/checker/verifier）可单独配置，空字段自动继承 `models.text`
 
 ```yaml
@@ -140,6 +140,7 @@ docvision workflow -c my.yaml
 | 文档 | 内容 |
 | --- | --- |
 | [docs/commands.md](docs/commands.md) | 全部命令与参数、img2text/档位2 嵌入格式、`analyze` 选项、`sessions` 预览页与指标 |
+| [docs/usage.md](docs/usage.md) | MinerU token 池配置、全局循环排队轮换与任务续跑（T343） |
 | [docs/config.md](docs/config.md) | 配置项全表（`mineru` / `paths` / `models` / `latex` / `tools` / `sessions` / `preview` / `estimate` / `verify`）与默认值 |
 | [docs/latex.md](docs/latex.md) | LaTeX 档位1/档位2 全流程、`latex` 用法与阶段控制、项目目录布局、原书检索工具、AI 核对 |
 | [docs/dedupe-algorithm.md](docs/dedupe-algorithm.md) | dedupe（图片整组核验）从扫描到落盘的完整流程、居中重合度的算法细节、阈值与实测数字 |

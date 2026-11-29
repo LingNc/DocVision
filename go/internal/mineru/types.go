@@ -39,12 +39,25 @@ func (s TaskStatus) String() string {
 // processing can resume across runs. Field names match the Python dict
 // keys for compatibility with existing on-disk state.
 type TaskInfo struct {
-	File         string `json:"file"`
-	BatchID      string `json:"batch_id"`
-	CreatedAt    string `json:"created_at"`
-	Status       string `json:"status"`
-	LastError    string `json:"last_error"`
-	OutputFolder string `json:"output_folder"`
+	File              string          `json:"file"`
+	BatchID           string          `json:"batch_id"`
+	CreatedAt         string          `json:"created_at"`
+	Status            string          `json:"status"`
+	LastError         string          `json:"last_error"`
+	OutputFolder      string          `json:"output_folder"`
+	TokenID           string          `json:"token_id,omitempty"`
+	PendingSince      string          `json:"pending_since,omitempty"`
+	ProcessingStarted bool            `json:"processing_started,omitempty"`
+	TokenGeneration   uint64          `json:"token_generation,omitempty"`
+	PreviousBatches   []PreviousBatch `json:"previous_batches,omitempty"`
+}
+
+// PreviousBatch retains abandoned queue entries for operator inspection.
+// The API does not expose a cancellation operation in this client.
+type PreviousBatch struct {
+	BatchID    string `json:"batch_id"`
+	TokenID    string `json:"token_id"`
+	SwitchedAt string `json:"switched_at"`
 }
 
 // ExtractProgress is the per-task progress sub-document returned by the

@@ -826,21 +826,44 @@ type VerifyConfig struct {
 
 // MinerUConfig holds MinerU API client settings.
 type MinerUConfig struct {
-	APIBaseURL        string `yaml:"api_base_url"`
-	Token             string `yaml:"token"`
-	ModelVersion      string `yaml:"model_version"`
-	IsOCR             bool   `yaml:"is_ocr"`
-	EnableFormula     bool   `yaml:"enable_formula"`
-	EnableTable       bool   `yaml:"enable_table"`
-	Language          string `yaml:"language"`
-	PollInterval      int    `yaml:"poll_interval"`
-	LogPollInterval   int    `yaml:"log_poll_interval"`
-	PollTimeout       int    `yaml:"poll_timeout"`
-	ProgressThreshold int    `yaml:"progress_threshold"`
-	MaxPagesPerPart   int    `yaml:"max_pages_per_part"`
-	MaxSizeMB         int    `yaml:"max_size_mb"`
-	MaxConcurrent     int    `yaml:"max_concurrent"`
-	UploadTimeout     int    `yaml:"upload_timeout"`
+	APIBaseURL          string   `yaml:"api_base_url"`
+	Token               string   `yaml:"token"`
+	Tokens              []string `yaml:"tokens"`
+	QueueRotateAfter    int      `yaml:"queue_rotate_after"`
+	ModelVersion        string   `yaml:"model_version"`
+	IsOCR               bool     `yaml:"is_ocr"`
+	EnableFormula       bool     `yaml:"enable_formula"`
+	EnableTable         bool     `yaml:"enable_table"`
+	Language            string   `yaml:"language"`
+	PollInterval        int      `yaml:"poll_interval"`
+	LogPollInterval     int      `yaml:"log_poll_interval"`
+	PollTimeout         int      `yaml:"poll_timeout"`
+	ProgressThreshold   int      `yaml:"progress_threshold"`
+	MaxPagesPerPart     int      `yaml:"max_pages_per_part"`
+	MaxSizeMB           int      `yaml:"max_size_mb"`
+	MaxConcurrent       int      `yaml:"max_concurrent"`
+	UploadTimeout       int      `yaml:"upload_timeout"`
+	queueRotateAfterSet bool
+}
+
+// APITokens returns configured non-empty MinerU credentials in stable order.
+// The legacy token is considered first, followed by the tokens list; duplicates
+// are removed after trimming whitespace.
+func (c MinerUConfig) APITokens() []string {
+	var out []string
+	seen := make(map[string]struct{})
+	for _, raw := range append([]string{c.Token}, c.Tokens...) {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		if _, ok := seen[t]; ok {
+			continue
+		}
+		seen[t] = struct{}{}
+		out = append(out, t)
+	}
+	return out
 }
 
 // ToolsConfig groups the per-tool tunables that are shared across
@@ -1023,7 +1046,7 @@ const (
 	rescueDefaultContextLimit = 131072
 )
 
-const CurrentConfigVersion = 25
+const CurrentConfigVersion = 26
 
 // checkConfigVersion warns (non-fatally) when the loaded config was
 // written for a different schema version.
@@ -1104,6 +1127,13 @@ func LoadConfigData(data []byte, path string) (*Config, error) {
 	cfg := &Config{}
 	if err := doc.Decode(cfg); err != nil {
 		return nil, fmt.Errorf("parse config %s: %w", path, err)
+	}
+	// queue_rotate_after defaults to 600, while an explicit zero disables rotation.
+	mineru := mapNodeValue(documentRoot(&doc), "mineru")
+	if mineru == nil || mapNodeValue(mineru, "queue_rotate_after") == nil {
+		cfg.Mineru.QueueRotateAfter = 600
+	} else {
+		cfg.Mineru.queueRotateAfterSet = true
 	}
 	// dedupe_concurrency 的 0 是有效取值（串行），所以"没写"不能像别的键那样
 	// 按零值补默认——只有 YAML 里确实没有这个键时才填 2。键面存在性只在
@@ -1393,6 +1423,9 @@ func setDefaults(cfg *Config) {
 	}
 	if cfg.Mineru.UploadTimeout == 0 {
 		cfg.Mineru.UploadTimeout = 300
+	}
+	if cfg.Mineru.QueueRotateAfter == 0 && !cfg.Mineru.queueRotateAfterSet {
+		cfg.Mineru.QueueRotateAfter = 600
 	}
 
 	// Options defaults

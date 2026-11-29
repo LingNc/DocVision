@@ -3829,4 +3829,8 @@ T339 证据纠正：八个缺 CSV 目录共 965 张交付位图，递归核查�
 
 T341 经真实失败复现、ldd、ELF RUNPATH 和沙箱内 LD_DEBUG=libs 查证：宿主 libpython 存在且能运行，库目录里的文件是相对软链；代码绑定软链所在目录及 EvalSymlinks 的最终物理目录，却遗漏相对软链目标的字面目录。安装前缀的目录别名在沙箱中没有重建，库因此断链；不是需要重装 Python。linkChainDirs 现在包含链终点的字面目录，sharedLibDirs 对依赖库也逐跳收集，再由原有逻辑绑定物理目录。中立路径别名测试钉住该缺陷，真实 system/venv 沙箱回归通过，venv 的 sys.prefix 与 setuptools 导入均正常。诊断脚本和动态加载器原始输出留在未跟踪临时区。最终使用仓库内可写 XDG_CACHE_HOME 运行 `GOCACHE=/tmp/dsh-gocache go test ./internal/...` 全部通过，无跳过筛选；CLI 构建与 cmd/docvision 测试通过，配置示例与内嵌模板逐字节一致。
 
+
+
 **T342（长中文上传 ID 的 UTF-8 截断）**：已有 dataIDForUpload 使用 111 字节可读前缀加分隔符及 16 位哈希，但直接切片可能留下半个多字节字符。encoding/json 为每个残缺字节写入 U+FFFD，128 字节内存 ID 经请求序列化后可增长到 130–134 字节，API 因而拒绝。将前缀末端退到 utf8.RuneStart，不改原文件名、状态文件命名、batch_id 恢复与结果输出目录；短 ID 和原本截在完整字符处的长 ID 保持原值。回归测试覆盖二、三、四字节字符的全部边界偏移、JSON 编解码，以及 httptest 服务实际收到的 files.data_id 长度与原 name 字段。新增测试在修复前稳定失败、修复后通过，不访问外部 API 或上传真实资料。`GOCACHE=/tmp/dsh-gocache go test ./internal/...` 全部通过，CLI 构建成功；按现有约定只提交源码，不部署运行二进制或修改用户配置。
+
+**T343（MinerU token 全局循环池）**：用户澄清以整体队列起点计时，当前凭据持续用于后续任务，超时转下一个、末尾回首。因此采用共享池锁、当前指纹与递增 generation；pending 队列第一次观察启动600秒计时，后续批次不重置，全部离队才重置。旧 pending 批次只跟进新代，不重复推进；running/converting 一旦观察到便保持原归属。池状态 `_token_pool.json` 与每任务 JSON 只持久化凭据指纹/代次，按指纹处理配置重排与续跑；缺失所属凭据或查询失败时保留原任务，不换 token 误判失效。每次重传记录 PreviousBatches，不声明取消旧远端任务。配置兼容旧 token，tokens 顺序去重，queue_rotate_after 默认600、显式0关闭，schema升26并同步初始化模板与版本夹具。模拟 HTTP 覆盖1→2→1→后续文件仍用1、owner重启/重排恢复、缺失凭据与空响应超时；单元覆盖多批次整体起点、排队结束重置、40并发只推进一次、单token/禁用和运行态保护。MinerU/config/CLI race、全量internal/CLI、全仓vet与CLI构建全部通过；gpt-6-luna完成只读审查。用户随后明确授权更新PDF2MD运行配置，原四个token（两注释、两重复同名键）按原顺序迁到tokens列表，queue_rotate_after=600、版本26；原配置私有备份，其他配置逐项一致。不部署二进制、不发真实API请求。

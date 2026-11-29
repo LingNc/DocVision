@@ -50,8 +50,14 @@ func runAdHocWorkflow(cmd *cobra.Command, cfg *config.Config, target string) err
 		inputs = []string{abs}
 		destDir = filepath.Dir(abs)
 	}
-	if strings.Contains(cfg.Mineru.Token, "YOUR-") || strings.TrimSpace(cfg.Mineru.Token) == "" ||
-		strings.Contains(cfg.Models["text"].APIKey, "YOUR-") || strings.TrimSpace(cfg.Models["text"].APIKey) == "" {
+	mineruTokens := cfg.Mineru.APITokens()
+	mineruInvalid := len(mineruTokens) == 0
+	for _, token := range mineruTokens {
+		if strings.Contains(token, "YOUR-") {
+			mineruInvalid = true
+		}
+	}
+	if mineruInvalid || strings.Contains(cfg.Models["text"].APIKey, "YOUR-") || strings.TrimSpace(cfg.Models["text"].APIKey) == "" {
 		return fmt.Errorf("配置中的 mineru.token / ai.api_key 还是占位符，请先运行 docvision setup 配置")
 	}
 	home, err := os.UserHomeDir()

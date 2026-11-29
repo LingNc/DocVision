@@ -49,109 +49,90 @@ func ProcessSingleFile(client *MinerUClient, filePath, outputDir, statusDir stri
 	fileName := filepath.Base(filePath)
 	stem := util.BaseNameNoExt(filePath)
 	jsonPath := filepath.Join(statusDir, stem+"_task.json")
-
-	// loadInfo returns nil, false if no state file exists. A corrupted
-	// file is treated as "no state" so the run can continue.
-	loadInfo := func() (*TaskInfo, bool) {
-		raw, err := os.ReadFile(jsonPath)
-		if err != nil {
-			return nil, false
-		}
-		var info TaskInfo
-		if err := json.Unmarshal(raw, &info); err != nil {
-			return nil, false
-		}
-		return &info, true
+	if err := os.MkdirAll(statusDir, 0o755); err != nil {
+		consolePrintf("[%s] 创建状态目录失败: %v\n", fileName, err)
+		return fileName, TaskFail
 	}
-
-	// Possibly resume an existing task.
-	if info, ok := loadInfo(); ok {
-		if info.Status == "done" {
-			folder := filepath.Join(outputDir, stem)
-			if util.DirExists(folder) && hasCoreOutput(folder) {
-				consolePrintf("[%s] [跳过] 已完成\n", fileName)
-				return fileName, TaskSkip
-			}
+	if err := client.pool.bindStore(statusDir); err != nil {
+		consolePrintf("[%s] 加载 token 池状态失败: %v\n", fileName, err)
+		return fileName, TaskFail
+	}
+	var info TaskInfo
+	if raw, err := os.ReadFile(jsonPath); err == nil && json.Unmarshal(raw, &info) == nil {
+		if info.Status == "done" && hasCoreOutput(filepath.Join(outputDir, stem)) {
+			consolePrintf("[%s] [跳过] 已完成\n", fileName)
+			return fileName, TaskSkip
 		}
-
-		// Resume old "running" or "timeout" tasks. The Python reference
-		// uses "timeout" too even though we never actually write it
-		// ourselves; matching it keeps us robust if the on-disk file
-		// predates this binary.
-		if info.BatchID != "" && (info.Status == "running" || info.Status == "timeout") {
-			consolePrintf("[%s] 恢复任务 %s ...\n", fileName, info.BatchID)
-			valid, item := client.CheckOldTaskValid(info.BatchID)
-			if valid {
-				// Server reports the task is already done — short-circuit
-				// straight to download. The download/extract must succeed
-				// before we promote the on-disk state to "done"; otherwise
-				// the next run must be able to retry, so we leave status
-				// as "running".
-				if item != nil && item.State == "done" {
-					zipURL := item.FullZipURL
-					if zipURL != "" {
-						if err := client.DownloadAndExtract(fileName, zipURL, outputDir, info.OutputFolder); err != nil {
-							consolePrintf("[%s] 恢复下载失败: %v\n", fileName, err)
-							return fileName, TaskFail
-						}
-						info.Status = "done"
-						if err := util.AtomicWriteJSON(jsonPath, info); err != nil {
-							consolePrintf("[%s] 写入任务状态失败: %v\n", fileName, err)
-						}
-						consolePrintf("[%s] ✓ 恢复并下载完成\n", fileName)
-						return fileName, TaskDone
-					}
-					// No zip URL — fall through to normal polling.
-				}
-				success, isTimeout := client.PollBatchWithDisplay(fileName, info.BatchID, info, jsonPath, outputDir)
-				if success {
-					return fileName, TaskDone
-				}
-				if isTimeout {
-					info.Status = "running"
-					if err := util.AtomicWriteJSON(jsonPath, info); err != nil {
-						consolePrintf("[%s] 写入任务状态失败: %v\n", fileName, err)
-					}
+		if info.BatchID != "" && (info.Status == "running" || info.Status == "timeout" || info.Status == "done") {
+			bound, err := client.forTask(&info)
+			if err != nil {
+				info.LastError = err.Error()
+				saveTaskState(fileName, jsonPath, &info)
+				consolePrintf("[%s] %v\n", fileName, err)
+				return fileName, TaskFail
+			}
+			info.TokenID = bound.tokenID
+			info.TokenGeneration = bound.tokenGeneration
+			if info.OutputFolder == "" {
+				info.OutputFolder = stem
+			}
+			if !saveTaskState(fileName, jsonPath, &info) {
+				return fileName, TaskFail
+			}
+			consolePrintf("[%s] 恢复任务 %s（%s）...\n", fileName, info.BatchID, client.pool.label(bound.tokenID))
+			result, _ := bound.GetBatchResults(info.BatchID)
+			// An authentication/network error is not proof that the batch expired.
+			// Never resubmit a resumable task under another credential on that basis.
+			if result == nil || result.Code != 0 || len(result.Data.ExtractResult) == 0 {
+				info.LastError = "查询旧任务失败，保留原批次；请稍后续跑"
+				saveTaskState(fileName, jsonPath, &info)
+				consolePrintf("[%s] %s\n", fileName, info.LastError)
+				return fileName, TaskFail
+			}
+			item := result.Data.ExtractResult[0]
+			if item.State == "done" && item.FullZipURL != "" {
+				if err := bound.DownloadAndExtract(fileName, item.FullZipURL, outputDir, info.OutputFolder); err != nil {
+					consolePrintf("[%s] 恢复下载失败: %v\n", fileName, err)
 					return fileName, TaskFail
 				}
-				consolePrintf("[%s] 旧任务无法继续，重新提交...\n", fileName)
-			} else {
-				consolePrintf("[%s] 旧任务已失效，重新提交...\n", fileName)
+				info.Status = "done"
+				info.LastError = ""
+				info.PendingSince = ""
+				if !saveTaskState(fileName, jsonPath, &info) {
+					return fileName, TaskFail
+				}
+				if _, _, err := client.pool.observeQueue(bound.credential(), info.BatchID, false, "", bound.now(), time.Duration(client.cfg.QueueRotateAfter)*time.Second); err != nil {
+					return fileName, TaskFail
+				}
+				return fileName, TaskDone
 			}
+			if item.State != "failed" {
+				previousSince := info.PendingSince
+				bound.updateQueueState(&info, item, bound.now())
+				if !saveTaskState(fileName, jsonPath, &info) {
+					return fileName, TaskFail
+				}
+				// Register the resume observation, including the original queue start.
+				// Normal polling will handle any required migration to the pool's current.
+				if _, _, err := client.pool.observeQueue(bound.credential(), info.BatchID, item.State == "pending" && !info.ProcessingStarted, previousSince, bound.now(), time.Duration(client.cfg.QueueRotateAfter)*time.Second); err != nil {
+					return fileName, TaskFail
+				}
+				return fileName, client.runBoundTask(bound, filePath, fileName, &info, jsonPath, outputDir)
+			}
+			consolePrintf("[%s] 旧任务已失败，重新提交...\n", fileName)
 		}
 	}
-
-	// No resumable task — create a new one.
-	batchID, err := client.CreateUploadTask(filePath)
+	bound := client.forNewTask()
+	batchID, err := bound.CreateUploadTask(filePath)
 	if err != nil || batchID == "" {
 		return fileName, TaskFail
 	}
-
-	info := &TaskInfo{
-		File:         fileName,
-		BatchID:      batchID,
-		CreatedAt:    time.Now().Format(time.RFC3339),
-		Status:       "running",
-		LastError:    "",
-		OutputFolder: stem,
-	}
-	if err := util.AtomicWriteJSON(jsonPath, info); err != nil {
-		consolePrintf("[%s] 写入任务状态失败: %v\n", fileName, err)
-	}
-	consolePrintf("[%s] 任务已创建: %s\n", fileName, batchID)
-
-	success, isTimeout := client.PollBatchWithDisplay(fileName, batchID, info, jsonPath, outputDir)
-	if isTimeout {
-		info.Status = "running"
-		if err := util.AtomicWriteJSON(jsonPath, info); err != nil {
-			consolePrintf("[%s] 写入任务状态失败: %v\n", fileName, err)
-		}
+	info = TaskInfo{File: fileName, BatchID: batchID, CreatedAt: client.now().Format(time.RFC3339Nano), Status: "running", OutputFolder: stem, TokenID: bound.tokenID, TokenGeneration: bound.tokenGeneration}
+	if !saveTaskState(fileName, jsonPath, &info) {
 		return fileName, TaskFail
 	}
-	if success {
-		return fileName, TaskDone
-	}
-	return fileName, TaskFail
+	consolePrintf("[%s] 任务已创建: %s（%s）\n", fileName, batchID, client.pool.label(bound.tokenID))
+	return fileName, client.runBoundTask(bound, filePath, fileName, &info, jsonPath, outputDir)
 }
 
 // hasAnyFile reports whether dir contains at least one entry. The
