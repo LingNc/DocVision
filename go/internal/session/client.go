@@ -201,6 +201,15 @@ type ChatMessage struct {
 	// flat constant; json:"-" keeps it off the wire, where the vendor counts
 	// the pixels itself and reports the total in prompt_tokens.
 	ImageTokens []int `json:"-"`
+	// roundBudget marks the replaceable round-budget reminder message
+	// (session.Run's remind slot). The index alone is not enough: compact()
+	// rebuilds s.messages and can leave the remembered index pointing at a
+	// different message, so remind() must revalidate the marker before an
+	// in-place replace — otherwise a kept tail message or the compaction note
+	// is silently overwritten with the budget text (compare-figure 0.3.1
+	// regression, reminder_regression_test.go). Unexported: it never reaches
+	// the wire, the transcript, or a resumed session.
+	roundBudget bool
 }
 
 // ToolCall mirrors the assistant-side tool_calls entry.

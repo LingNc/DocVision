@@ -46,8 +46,8 @@ func newLatexCmd() *cobra.Command {
   专用分类 AI 逐图标记 text（样式化文本）/ vector（可用 LaTeX 重绘）/ raster（保留原图）。
   text   -> 只提取图中可见文本（公式→LaTeX、表格→Markdown；无文字则保留原图），
             纯文本嵌入正文（无 [AI]/[IMG_TYPE] 标记）。
-  vector -> luadraw_doc 查 API/示例与高频缓存 -> write_file 写 figure.lua -> compile 编译
-            （可用时优先 LuaLaTeX，否则独立 Lua/texlua 转 TikZ 再用 XeLaTeX/pdfLaTeX 编译）
+  vector -> document_search 查 API/示例与高频缓存 -> write_file 写 .lua/.tex/.asy -> compile 编译
+            （按 drawing_mode 选后端；LuaDraw 优先 LuaLaTeX，否则独立 Lua/texlua 转 TikZ）
             -> view_pdf 看 PDF -> compare_figure 查看重合与尺寸偏差 -> submit；
             产物转 SVG 后以 ![label](figures/*.svg) 嵌入（SVG 不可用退 PNG/PDF 链接）。
   raster -> 保留原图链接（insert_image_description 开启时才嵌入可读解释文本）。
@@ -90,6 +90,12 @@ func newLatexCmd() *cobra.Command {
 矢量图重画完成后可以再做一次**逐图校验**（latex.figure_check.enabled，默认关闭）：
 用一个能看图的模型把"重画图 ↔ 原图"比一遍，不一致就把问题打回**同一个**作图
 会话继续修（最多 latex.figure_check.max_rounds 轮），仍不合格则记警告照常交付。
+
+作图会话的绘图后端由 latex.drawing_mode 选（默认 luadraw，LuaDraw .lua 源）：
+mixed 允许模型按图在 LuaDraw / Asymptote / 原生 LaTeX 里自选，latex 只收常规
+TeX 绘图，asymptote 只收 Asy 源或环境；写别的值启动直接报错。
+可用 document_note 保存共享经验；crop_image 仅裁当前参考图局部，含裁图明确记为混合位图。
+保留 .editable.tex 及 .lua/.asy 编辑源和图片；Asymptote/原生LaTeX/含裁图的图以 PDF 入书。
 
 跑完会打印**按阶段的 AI 用量与费用**表（token 拆分、前缀缓存命中率、
 金额、平均每次请求，以及每张图/每页成本）；价格来自配置里的

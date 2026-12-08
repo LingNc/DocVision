@@ -115,6 +115,10 @@ latex:
   dedupe_icon_max_area: 200000
   dedupe_bucket_max: 400
   drawing_model: "drawing"       # TikZ 作图 AI（编译-核对-提交会话）
+  # drawing_mode：矢量作图会话的绘图后端。luadraw（默认，LuaDraw .lua 源）/
+  # mixed（模型按图在 LuaDraw/Asymptote/原生 LaTeX 里自选）/ latex（仅常规
+  # TeX 绘图）/ asymptote（Asy 源）。写别的值启动直接报错。
+  drawing_mode: "luadraw"
   style_model: "style"           # 档位1：全书样式分析 AI（cls+手册+案例）
   chapter_model: "chapter"       # 档位1：章节划分 AI（grep+最小bash沙箱）
   convert_model: "convert"       # 档位1：章节转换 / 构建修复 AI

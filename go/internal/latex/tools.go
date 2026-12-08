@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ai-npee/compare-figure/go/drawing"
+	"github.com/ai-npee/compare-figure/go/render"
 	"mineru-tools/internal/logger"
 	"mineru-tools/internal/session"
 )
@@ -20,6 +22,11 @@ import (
 // tikzState carries the live state of one figure-drawing session.
 type tikzState struct {
 	workDir        string // scratch dir for the standalone wrapper
+	drawingMode    string
+	sourceLanguage string
+	harness        *drawing.Harness
+	containsRaster bool
+	assetHashes    map[string]string
 	requireLuaDraw bool
 	generatedTikZ  string
 	editableTeX    string
@@ -78,14 +85,15 @@ func (t *CompileFigureTool) Definition() map[string]any {
 		"type": "function",
 		"function": map[string]any{
 			"name":        "compile",
-			"description": "Compile LuaDraw source from a workspace file (default figure.lua), or one TeX luadraw environment. Write/edit the file first. Uses tested LuaLaTeX when usable, otherwise standalone Lua/texlua generates TikZ for XeLaTeX/pdfLaTeX. Returns PDF name and log; inspect standalone.pdf with view_pdf and compare_figure.",
+			"description": "Compile editable drawing source from a workspace file. The selected drawing mode permits LuaDraw .lua, native LaTeX .tex, Asymptote .asy, or one genuine library environment in .tex. Write/edit first. Returns standalone.pdf and diagnostics; inspect with view_pdf and compare_figure.",
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"path": map[string]any{
 						"type":        "string",
-						"description": "workspace-relative LuaDraw source (default figure.lua), or a TeX luadraw environment",
+						"description": "workspace-relative editable .lua, .asy or .tex source; omit to use this mode's default file",
 					},
+					"engine": map[string]any{"type": "string", "enum": []string{"auto", "lualatex", "xelatex", "pdflatex"}, "description": "TeX engine, independent of drawing language (default auto)."},
 					"merges": map[string]any{
 						"type":        "array",
 						"items":       map[string]any{"type": "string"},
@@ -112,7 +120,9 @@ func (t *CompileFigureTool) Execute(argsJSON string) (session.ToolResult, error)
 	rel := strings.TrimSpace(strArg(args, "path"))
 	if rel == "" {
 		rel = "figure.tex"
-		if t.State.requireLuaDraw {
+		if t.State.drawingMode != "" {
+			rel = render.DefaultSource(t.State.drawingMode)
+		} else if t.State.requireLuaDraw {
 			rel = "figure.lua"
 		}
 	}
@@ -135,6 +145,12 @@ func (t *CompileFigureTool) Execute(argsJSON string) (session.ToolResult, error)
 	t.State.bestOverlap = 0
 	t.State.scaleDevAtBest = 0
 
+	if engine, ok := args["engine"].(string); ok && t.State.harness != nil {
+		if !map[string]bool{"auto": true, "lualatex": true, "xelatex": true, "pdflatex": true}[engine] {
+			return session.ToolResult{Text: "REJECTED: unsupported TeX engine"}, nil
+		}
+		t.State.harness.Options["engine"] = engine
+	}
 	t.State.lastSource = src
 	// Preserve the previous successful PDF until the next build succeeds.
 	prevPDF := filepath.Join(t.State.workDir, "standalone.pdf")
@@ -174,6 +190,10 @@ func (t *CompileFigureTool) Execute(argsJSON string) (session.ToolResult, error)
 	}
 	text := "COMPILE OK. Artifact: standalone.pdf" + pdfDetail + "." + sizeDetail +
 		" View it with view_pdf {path: \"standalone.pdf\", page: 1}."
+	if t.State.harness != nil {
+		h := t.State.harness
+		text += fmt.Sprintf("\nSource: %s; backend: %v; engine: %v; contains_raster=%t.", t.State.sourceLanguage, h.State["drawing_backend"], h.State["drawing_engine"], t.State.containsRaster)
+	}
 	if w := res.WarningSummary(); w != "" {
 		text += "\n" + truncateStr(w, 1500)
 	}
@@ -204,7 +224,7 @@ func (t *SubmitFigureTool) Definition() map[string]any {
 		"type": "function",
 		"function": map[string]any{
 			"name":        "submit",
-			"description": "Submit the final LuaDraw figure. Write the final code to a workspace file (write_file figure.lua) and submit {path: 'figure.lua'} — no need to repeat the code. Allowed only after a successful compile of EXACTLY this code.",
+			"description": "Submit the final editable figure by workspace source path. Only after a successful compile of EXACTLY this source and compare_figure.",
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -307,6 +327,10 @@ func (t *SubmitFigureTool) Execute(argsJSON string) (session.ToolResult, error) 
 			return session.ToolResult{Text: "NOT FOUND: " + p + "（先 write_file 写入最终代码）"}, nil
 		}
 		code = string(data)
+		if t.State.harness != nil && t.State.compileOK && t.State.lastSource != full {
+			return session.ToolResult{Text: "REJECTED: compile this exact source path before submitting."}, nil
+		}
+		t.State.lastSource = full
 	}
 	if strings.TrimSpace(code) == "" {
 		return session.ToolResult{}, fmt.Errorf("code 为空（或 path 文件不存在）")
@@ -341,6 +365,9 @@ func (t *SubmitFigureTool) Execute(argsJSON string) (session.ToolResult, error) 
 	}
 	if !t.State.compileOK || strings.TrimSpace(code) != strings.TrimSpace(t.State.lastCode) {
 		return session.ToolResult{Text: "REJECTED: the submitted code differs from the last successful compile. Call compile {path} with this exact file first."}, nil
+	}
+	if err := validateDrawingAssets(t.State); err != nil {
+		return session.ToolResult{Text: "REJECTED: " + err.Error() + ". Compile and compare again."}, nil
 	}
 	t.State.submitted = true
 	t.State.finalCode = code

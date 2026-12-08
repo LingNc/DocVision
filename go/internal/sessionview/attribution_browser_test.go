@@ -84,12 +84,23 @@ func renderViewerDOM(t *testing.T, root, sessionSuffix, extra string) string {
 	cmd := exec.CommandContext(ctx, browser, "--headless=new", "--no-sandbox", "--disable-gpu",
 		"--user-data-dir="+filepath.Join(dir, "cr"), "--crash-dumps-dir="+filepath.Join(dir, "cr"),
 		"--virtual-time-budget=4000", "--dump-dom", "file://"+open)
+	// Chromium descendants may inherit stderr after the browser exits. A file
+	// avoids Cmd.Output waiting forever for its stderr-copy goroutine; WaitDelay
+	// also bounds inherited stdout pipes after exit or context cancellation.
+	stderr, err := os.CreateTemp(dir, "chromium-stderr-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+	cmd.Stderr = stderr
+	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
 			t.Skip("chromium 在 CI 上挂死（2 分钟无输出）：跳过真实渲染验证")
 		}
-		t.Fatalf("chromium: %v", err)
+		diagnostics, _ := os.ReadFile(stderr.Name())
+		t.Fatalf("chromium: %v\n%s", err, diagnostics)
 	}
 	dom := string(out)
 	dom = regexp.MustCompile(`(?s)<style[^>]*>.*?</style>`).ReplaceAllString(dom, "")

@@ -14,7 +14,10 @@ import (
 	"sync"
 )
 
-// Bundled from LuaDraw 3.7 and compare-figure 0.2.1; see NOTICE.md.
+// Bundled from compare-figure 0.3.1, LuaDraw 3.7 and Asymptote 3.16. The
+// published module carries library code only (no vendor/, docs/ or scripts/
+// tree), so these runtime and documentation assets stay in-tree; provenance
+// and licenses are in NOTICE.md.
 //
 //go:embed resources.tar.gz
 var resources []byte
@@ -23,6 +26,15 @@ var resourceMu sync.Mutex
 // Resources materializes the versioned runtime and documentation once in a
 // writable cache without depending on a developer checkout or network.
 func Resources() (string, error) {
+	root, err := BundleResources()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, "vendor", "luadraw-3.7", "luadraw"), nil
+}
+
+// BundleResources returns the complete pinned multi-backend resource tree.
+func BundleResources() (string, error) {
 	resourceMu.Lock()
 	defer resourceMu.Unlock()
 	cache, err := os.UserCacheDir()
@@ -80,6 +92,18 @@ func Resources() (string, error) {
 		if closeErr != nil {
 			return "", closeErr
 		}
+	}
+	// Preserve the legacy runtime helper location used by the compatibility API.
+	helper, err := os.ReadFile(filepath.Join(tmp, "scripts", "luadraw_runtime.lua"))
+	if err != nil {
+		return "", err
+	}
+	legacy := filepath.Join(tmp, "vendor", "luadraw-3.7", "luadraw", "scripts")
+	if err := os.MkdirAll(legacy, 0700); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "luadraw_runtime.lua"), helper, 0600); err != nil {
+		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(tmp, ".complete"), []byte(fmt.Sprintf("%x", sum)), 0600); err != nil {
 		return "", err

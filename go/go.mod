@@ -1,5 +1,12 @@
 module mineru-tools
 
+replace doc-library => github.com/LingNc/doc-library v0.0.0-20261129031546-b8c049afb1e0
+
+require (
+	doc-library v0.0.0
+	github.com/ai-npee/compare-figure/go v0.3.1
+)
+
 go 1.25.0
 
 require (

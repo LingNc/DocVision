@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ai-npee/compare-figure/go/render"
 	"mineru-tools/internal/luadraw"
 	"mineru-tools/internal/session"
 )
@@ -44,6 +45,31 @@ func (t *LuaDrawDocTool) Execute(argsJSON string) (session.ToolResult, error) {
 		result.ImageMIME = "image/png"
 	}
 	return result, nil
+}
+
+func (c *Compiler) DrawingAvailable(mode string) error {
+	mode, err := render.NormalizeMode(mode)
+	if err != nil {
+		return err
+	}
+	if mode == "luadraw" {
+		return c.FigureAvailable()
+	}
+	if _, err = exec.LookPath(c.raster); err != nil {
+		return err
+	}
+	root, err := luadraw.BundleResources()
+	if err != nil {
+		return err
+	}
+	info, err := render.Probe(context.Background(), root, mode)
+	if err != nil {
+		return err
+	}
+	if info["usable"] != true {
+		return fmt.Errorf("no working compiler for drawing_mode=%s", mode)
+	}
+	return nil
 }
 
 func (c *Compiler) FigureAvailable() error {
@@ -95,6 +121,9 @@ func isLuaDrawSource(code, path string) bool {
 // compileDrawing keeps legacy TikZ resumable, while new LuaDraw figures use the
 // reference runtime's real capability probes, LuaLaTeX preference and fallback.
 func compileDrawing(comp *Compiler, state *tikzState, code, source string, engineIsXe bool) CompileResult {
+	if state.harness != nil {
+		return compileHarness(state, code, source)
+	}
 	if !isLuaDrawSource(code, source) {
 		if state.requireLuaDraw {
 			return CompileResult{Err: "LuaDraw source is required: write figure.lua or a TeX luadraw environment."}

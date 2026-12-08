@@ -15,7 +15,6 @@ import (
 // 孙子进程继承的管道，于是工具调用又陪着挂了 45 分钟。
 func TestRunCmdTimeoutKillsGroup(t *testing.T) {
 	// 孙子进程自己也 sleep：管道会被它继承（旧实现就是卡在这里）。
-	before := sleepPids(t)
 	cmd := exec.Command("sh", "-c", "sleep 30 & sleep 30")
 	start := time.Now()
 	_, err, timedOut := runCmdTimeout(cmd, 300*time.Millisecond)
@@ -26,24 +25,31 @@ func TestRunCmdTimeoutKillsGroup(t *testing.T) {
 	if elapsed > 8*time.Second {
 		t.Fatalf("超时收尾太慢：%v", elapsed)
 	}
-	// 整组应当被杀干净：调用之后不该多出任何 sleep 进程（按进程名精确匹配，
-	// 不能用 -f，否则 pgrep 会匹配到它自己那条命令行）。
+	// 整组应当被杀干净。只查这次拉起的那个进程组（Setpgid 让 sh 成为组长，
+	// 组号 = 它的 pid）：本机别的服务也在不停地起 sleep（定时脚本、设备重连
+	// 循环每秒一条），按"机器上是否多出 sleep 进程"判会把它们算成我们的孤儿。
+	if cmd.Process == nil {
+		t.Fatalf("命令没跑起来（err=%v）", err)
+	}
 	time.Sleep(200 * time.Millisecond)
-	for pid := range sleepPids(t) {
-		if !before[pid] {
-			t.Fatalf("还有孤儿 sleep 进程活着：pid %d", pid)
-		}
+	if pids := groupSleepers(t, cmd.Process.Pid); len(pids) > 0 {
+		t.Fatalf("进程组 %d 里还有孤儿 sleep：%v", cmd.Process.Pid, pids)
 	}
 }
 
-// sleepPids 返回当前名字精确为 sleep 的进程。
-func sleepPids(t *testing.T) map[int]bool {
+// groupSleepers 返回该进程组里还活着的、名字精确为 sleep 的进程。
+func groupSleepers(t *testing.T, pgid int) []int {
 	t.Helper()
-	out, _ := exec.Command("pgrep", "-x", "sleep").Output()
-	got := map[int]bool{}
+	out, _ := exec.Command("pgrep", "-g", strconv.Itoa(pgid)).Output()
+	var got []int
 	for _, f := range strings.Fields(string(out)) {
-		if pid, err := strconv.Atoi(f); err == nil {
-			got[pid] = true
+		pid, err := strconv.Atoi(f)
+		if err != nil {
+			continue
+		}
+		comm, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(pid)).Output()
+		if err == nil && strings.TrimSpace(string(comm)) == "sleep" {
+			got = append(got, pid)
 		}
 	}
 	return got

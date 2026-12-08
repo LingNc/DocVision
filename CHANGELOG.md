@@ -5,10 +5,14 @@
 
 ## [Unreleased]
 ### Changed
+- **绘图会话回迁 compare-figure 0.3.1（T344）**：以普通 Go 模块依赖引用 `github.com/ai-npee/compare-figure/go v0.3.1`（校验值在 `go.sum`），不在本仓库拷贝上游源码树；上游模块只含库代码、不含 `vendor/`，故 LuaDraw 3.7 与 Asymptote 3.16 文档/示例资源仍随程序内嵌。`latex.drawing_mode` 支持 luadraw（默认）/mixed/latex/asymptote，绘图语言与 TeX 引擎独立。`document_search` 接入 doc-library 多源检索、紧凑 v2 与源码/PDF 相关定位，`document_note` 保存带 revision 的共享经验，启动高频摘录按源均衡且不加计数，旧 luadraw_doc 保留兼容。局部 crop_image 资产经登记和摘要校验，随可编辑稿一起交付并明确标记 contains_raster；编辑稿统一命名 .editable.tex，另保留 Lua/Asy 原稿。纯 LuaDraw 仍交生成 TikZ，其余用已确认 PDF 入书，全书编译不运行 Asy。保留现有比较算法、实时数值门槛、显式提交与旧会话续跑；全书/章节编译仍走 DocVision 自己的进程组超时清理与日志上限，绘图会话的编译则由上游按每条引擎命令的超时收口（模块只读，不再打本地补丁）。
+
 - **MinerU token 全局循环池（T343）**：兼容旧 `mineru.token` 并新增有序 `mineru.tokens`；当前 token 持续用于新任务，整体连续 pending 达 `queue_rotate_after`（默认600秒、0关闭）后顺序轮换、末尾回首，新任务加入不重置排队时钟。旧 pending 跟进重传，已开始解析的任务保留原凭据。池当前选择及任务归属以指纹/代次持久化，支持重启和配置重排，不保存密钥明文；旧批次未取消，可能继续消耗额度。新增本地 HTTP 完整循环、全局计时、并发切换与续跑回归。
 - **作图上下文默认封顶 256000 tokens（T340）**：同步配置示例、内嵌初始化模板及配置加载时的缺省值；模型上限更小时仍取较小值，显式写 0 保留旧语义。
 - **LuaDraw 矢量图绘制（P81）**：作图会话改写 `figure.lua`，支持官方 luadraw 环境 TeX；真实探测后优先 LuaLaTeX，不可用时用内嵌独立 Lua 脚本转 TikZ 再由 XeLaTeX/pdfLaTeX 编译。随程序内嵌 LuaDraw 3.7 运行库和手册，`luadraw_doc` 提供文档搜索/源码导航/PDF 裁图与高频段落共享缓存。交付可编辑 Lua/TeX 与生成 TikZ，后续全书仍使用原引擎，旧成品与旧 TikZ 会话保留。
 ### Fixed
+- **绘图会话协议与压缩历史保护（T344）**：Responses 工具缺省显式发送 strict=false，保留可选参数；轮次提醒在压缩后先确认消息标记，避免旧下标覆盖保留的工具回执。交付前补编译回填源文件路径，确保 Lua/Asy 原稿完整保留。浏览器测试将 stderr 写入临时文件并限制管道等待，避免 Chromium 后代持有管道拖死全包回归。
+- **编译超时守护测试不再误报孤儿（T345）**：T326 的回归测试原本对比测试前后全机的 `sleep` 进程集合，而这台机器另有服务每秒都在起 `sleep`，于是新起的 pid 被当成留下的孤儿，全量与隔离复跑随机失败。现在只查本次命令拉起的那个进程组（`Setpgid` 让 `sh` 当组长、组号即其 pid），并只认名字精确为 `sleep` 的组成员；真留下孤儿仍然当场报错。
 - **长中文文件名不再因上传 ID 截断而被拒（T342）**：128 字节预算内的前缀现在只在完整 UTF-8 字符边界截断，避免 JSON 编码将残缺字符替换后使 `files.data_id` 再次超限；保留稳定哈希后缀、原文件名和续跑状态。新增 JSON 往返及本地 HTTP 请求回归测试。
 - **venv 的 Python 不再因库软链断开而启动失败（T341）**：此前只挂载 ldd 报出的库目录和最终物理目录，库的相对软链经过另一个字面路径时会在沙箱内断开，报缺少 libpython。现在依赖库与解释器都保留软链各跳的字面目录及最终物理目录；真实 system/venv 沙箱测试通过，无需重装 Python。
 - **尺寸索引不再漏掉已有图片（T339）**：目录名含方括号时按字面读取目录，不再当 glob 表达式；合并同目录多次解析结果，不再只读第一份；有位图路径与 bbox 的 chart/table 也进入索引。历史图片可用 `img2text --sizes-only` 补齐 CSV，无需重调模型。八个目录的 965 张图片均在原始清单中，旧实现误判缺失。

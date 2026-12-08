@@ -50,7 +50,7 @@ func (r *Runner) assemblePhase(proj string) error {
 	if n := r.repairProjectImageLinks(proj); n > 0 {
 		r.log.Log(0, "[images] assemble 前修复断链:", strconv.Itoa(n), "个")
 	}
-	for _, asset := range []string{"figures", "images"} {
+	for _, asset := range []string{"figures", "images", "tikz"} {
 		src := filepath.Join(proj, "source", asset)
 		if fileExists(src) {
 			skipped, err := copyDirReport(src, filepath.Join(buildDir, asset))

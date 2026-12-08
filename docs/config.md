@@ -121,6 +121,8 @@ submit.md、compile_error.log 与两段 JSONL 转录都保留，出错现场可�
 | `latex.style_fix.bookfix_model` | 构建修复会话（book_fix）独立模型（T70）；空 = 沿用 convert 模型 | `bookfix` |
 | `latex.style_fix.final_review_model` | 终审会话（final_review）独立模型（T70）；空 = 沿用 convert 模型 | `final-review` |
 | `latex.chapter_granularity` | 档位1 章节拆分粒度：large=大章整体 / medium=按本书自动给出最合理拆分（不拆太细也不太大块）/ small=按小节拆分 | medium |
+| `latex.drawing_model` | 作图模型注册表条目，与绘图语言选择独立；空则沿用 models.drawing | 空（模板 drawing） |
+| `latex.drawing_mode` | 矢量作图会话的绘图后端：luadraw（默认，LuaDraw .lua 源）/ mixed（模型按图在 LuaDraw、Asymptote、原生 LaTeX 里自选）/ latex（仅常规 TeX 绘图，TikZ/PGFPlots 等）/ asymptote（Asy .asy 源）。加载时自动去空格并转小写；写别的值启动直接报错 | luadraw |
 | `latex.keep_temp_dirs` | 保留 `<项目>/work/temp/` 下的临时工作目录（拆章沙箱、逐章转换/修复工作区 `conv_<章>`、矢量图工作区） | false |
 | `latex.keep_session_records` | 保留成功会话的 JSONL 转录（与上一项独立）；debug 日志下两项都必定保留 | true（旧版默认 false） |
 | `latex.rescue.enabled` | 会话**非正常收尾**时先起一条只读的**复盘会话**看它的转录，得出 `retry`（还健康，照常提醒）/ `truncate`（已退化，截断到最后一个干净轮次继续）/ `fail`（救不回来）三种结论之一。三种触发共用这一条链路：① 跑完但没 submit；② **报错终止**（非致命错误——余额不足/无可用资源包这类致命错误不复盘，直接上报）；③ **声称"工具/工作区不可用"**、会话层纠正过一次之后仍然没 submit。false 时三种触发全部退回"只发提醒"的老路径（请求数与文件与引入开关之前逐字节相同） | true |

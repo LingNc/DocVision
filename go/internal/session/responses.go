@@ -72,6 +72,11 @@ func (c *Client) buildResponsesBody(payload *ChatRequest) ([]byte, error) {
 			if fn == nil {
 				continue
 			}
+			// strict：可选参数保持可选，除非工具定义显式 opt-in（compare-figure
+			// 0.3.1 同款处理，见其 go/session/client.go:215-217）。Responses 协议
+			// 的 function 工具 strict 缺省倾向 true——不发这个字段，网关一侧可能
+			// 把全部参数强制成 required；所以这里总是显式出线，缺省 false。
+			strict, _ := fn["strict"].(bool)
 			tools = append(tools, map[string]any{
 				"type":        "function",
 				"name":        fn["name"],
@@ -82,6 +87,7 @@ func (c *Client) buildResponsesBody(payload *ChatRequest) ([]byte, error) {
 					}
 					return map[string]any{"type": "object"}
 				}(),
+				"strict": strict,
 			})
 		}
 		if len(tools) > 0 {

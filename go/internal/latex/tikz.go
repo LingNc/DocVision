@@ -8,8 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ai-npee/compare-figure/go/drawing"
+	"github.com/ai-npee/compare-figure/go/render"
 	"mineru-tools/internal/config"
 	"mineru-tools/internal/logger"
+	"mineru-tools/internal/luadraw"
 	"mineru-tools/internal/prompts"
 	"mineru-tools/internal/session"
 )
@@ -28,10 +31,13 @@ type TikZResult struct {
 	// BestOverlap / AcceptedAsIs / AcceptNote：提交时的门槛成绩与"尽力还原"
 	// 标记（T307）。AcceptedAsIs 为真表示这一版没达到阈值、是人为/模型选择
 	// 接受的，之后不再自动重画。
-	BestOverlap  float64
-	ScaleDev     float64
-	AcceptedAsIs bool
-	AcceptNote   string
+	DrawingMode    string
+	SourceLanguage string
+	ContainsRaster bool
+	BestOverlap    float64
+	ScaleDev       float64
+	AcceptedAsIs   bool
+	AcceptNote     string
 	// Resumed 为真表示这次没有真的跑会话：转录里最后一次提交本来就**已被收下**、
 	// 成品也已在磁盘上，直接收账（T316）。调用方据此保留进度里已有的代码与成绩，
 	// 不要用空值把它们覆盖掉。
@@ -67,8 +73,24 @@ func RunTikZSession(
 	if err := os.MkdirAll(scratch, 0o755); err != nil {
 		return TikZResult{}, err
 	}
-	state := &tikzState{workDir: scratch, requireLuaDraw: true}
-	docTool, err := newLuaDrawDocs(scratch, filepath.Join(outDir, "luadraw-doc-cache"))
+	mode, err := render.NormalizeMode(env.DrawingMode)
+	if err != nil {
+		return TikZResult{}, err
+	}
+	root, err := luadraw.BundleResources()
+	if err != nil {
+		return TikZResult{}, err
+	}
+	harness, err := drawing.New(scratch, env.CurrentImgAbs, env.MDContent, env.MinOverlap, comp.timeout, map[string]any{
+		"drawing_mode": mode, "resource_root": root, "luadraw_root": filepath.Join(root, "vendor", "luadraw-3.7", "luadraw"), "current_img": env.CurrentImg, "images_dir": env.ImagesDir,
+		"image_source_dir": filepath.Dir(env.CurrentImgAbs), "md_content": env.MDContent, "max_up": env.MaxUp, "max_down": env.MaxDown,
+		"timeout": int(comp.timeout / time.Second), "tex_packages": []string{"amsmath", "amssymb"},
+	})
+	if err != nil {
+		return TikZResult{}, err
+	}
+	state := &tikzState{workDir: scratch, drawingMode: mode, requireLuaDraw: mode == "luadraw", harness: harness}
+	docTool, err := newDrawingDocs(scratch, filepath.Join(outDir, "drawing-doc-cache"), mode)
 	if err != nil {
 		return TikZResult{}, fmt.Errorf("LuaDraw documentation initialization: %w", err)
 	}
@@ -78,18 +100,22 @@ func RunTikZSession(
 	submitFig := &SubmitFigureTool{State: state, MinOverlap: env.MinOverlap, MaxScaleDev: env.MaxScaleDev,
 		AcceptMinSubmits: env.AcceptMinSubmits, LiveThreshold: env.LiveThreshold}
 	compareFig := &compareFigureTool{State: state, Comp: comp, OriginalPath: env.CurrentImgAbs}
-	sess := session.NewSession(client, modelCfg, tuning, renderPrompt(prompts.Must(prompts.FigureSystem), tuning, env.OutputLang), []session.Tool{
-		&WriteWorkFileTool{Root: scratch},
+	system := drawingSystemPrompt(mode, tuning, env.OutputLang)
+	sess := session.NewSession(client, modelCfg, tuning, system, []session.Tool{
+		&WriteWorkFileTool{Root: scratch, AnyExt: true},
 		&EditWorkFileTool{Root: scratch},
 		&ReadFileTool{Root: scratch},
 		&GrepTool{Root: scratch},
 		docTool,
+		&DocumentTool{Docs: docTool.Docs, Root: scratch, Alias: "luadraw_doc"},
+		&DocumentNoteTool{Docs: docTool.Docs},
+		&drawingHarnessTool{Harness: harness, ToolName: "crop_image"},
 		&CompileFigureTool{Comp: comp, State: state, EngineIsXe: engineIsXe, Log: log, Tid: tid},
 		// 看图预算（软，提醒不拦截）：tools.view.pdf_max / warn_ratio。
 		&ViewPDFTool{Root: scratch, Comp: comp, SoftMax: cfgPdfMax, WarnRatio: cfgWarnRatio},
 		compareFig,
 		submitFig,
-		&ImageContextTool{Content: env.MDContent, CurrentImg: env.CurrentImg, MaxUp: env.MaxUp, MaxDown: env.MaxDown},
+		&drawingHarnessTool{Harness: harness, ToolName: "image_context"},
 		// 原图:每次看图都附带"印刷尺寸/像素/有效 dpi"测量 + 软预算提醒。
 		&ViewImageTool{Root: env.ImagesDir, Subject: imageSubject(env.CurrentImg),
 			SoftMax: cfgImageMax, WarnRatio: cfgWarnRatio,
@@ -123,8 +149,8 @@ func RunTikZSession(
 		"VIEW_BUDGET":   viewBudget,
 	})
 
-	if snippet, err := docTool.Docs.FrequentSnippet(context.Background(), 8, 256, 2048); err == nil && snippet != "" {
-		initial += "\nLuaDraw previously used documentation (lookup with luadraw_doc for details):\n" + snippet
+	if snippet, err := docTool.Docs.BalancedFrequentSnippet(context.Background(), 8, 1024, 4096); err == nil && snippet != "" {
+		initial += "\nPreviously used documentation (lookup with document_search for details):\n" + snippet
 	}
 
 	// 会话转录（JSONL）：每条消息实时追加，图片以 file:// 媒体引用存储。
@@ -132,6 +158,13 @@ func RunTikZSession(
 	// 继续会话，避免从零重烧 token。T28/T29：轮次/工具数/已用从历史继续；
 	// 已提交的重放收账直接完成；历史能自己续（tool 回执收尾）就不再插入
 	// 任何 user 内容，原图也不重附。
+	modeFile := filepath.Join(scratch, "drawing-mode")
+	if previous, e := os.ReadFile(modeFile); e == nil && strings.TrimSpace(string(previous)) != mode {
+		return TikZResult{}, fmt.Errorf("drawing mode changed from %s to %s; resume with the previous mode or use a new project", strings.TrimSpace(string(previous)), mode)
+	}
+	if err := os.WriteFile(modeFile, []byte(mode), 0600); err != nil {
+		return TikZResult{}, err
+	}
 	sessDir := filepath.Join(outDir, "sessions")
 	trPath := filepath.Join(sessDir, "vector_"+texBase+".jsonl")
 	resumeSkip := false
@@ -141,6 +174,12 @@ func RunTikZSession(
 	} else if len(msgs) > 0 {
 		if fileExists(filepath.Join(scratch, "figure.tex")) && !fileExists(filepath.Join(scratch, "figure.lua")) {
 			state.requireLuaDraw = false
+			if env.DrawingMode == "" || env.DrawingMode == "luadraw" {
+				if b, e := os.ReadFile(filepath.Join(scratch, "figure.tex")); e == nil && !isLuaDrawSource(string(b), "figure.tex") {
+					state.harness = nil
+					state.drawingMode = ""
+				}
+			}
 		}
 		sess.SetMessages(msgs)
 		sess.SeedCounters(st.Rounds, st.Tools)
@@ -152,7 +191,7 @@ func RunTikZSession(
 		if replaySubmit(log, tid, "tikz", submitFig, st) {
 			state.submitted = true
 			resumeSkip = true
-		} else if st.SubmitAccepted && env.CreditResume && fileExists(dstTex) && fileExists(dstPDF) {
+		} else if st.SubmitAccepted && env.CreditResume && fileExists(dstTex) && fileExists(dstPDF) && drawingDeliveryValid(dstTex) {
 			// T316：转录里最后一次提交**已经被收下**、成品也还在磁盘上（成品名由
 			// md+图片+label 决定，前一次运行已经交付过）。新进程没有 compile/compare
 			// 现场，重放提交必然被门槛打回，接着又被"你还没提交"的提醒催一次，模型
@@ -251,7 +290,9 @@ func RunTikZSession(
 		source := state.lastSource
 		if source == "" {
 			name := "figure.tex"
-			if state.requireLuaDraw {
+			if state.drawingMode != "" {
+				name = render.DefaultSource(state.drawingMode)
+			} else if state.requireLuaDraw {
 				name = "figure.lua"
 			}
 			source = filepath.Join(state.workDir, name)
@@ -272,22 +313,15 @@ func RunTikZSession(
 	if err := os.MkdirAll(filepath.Dir(dstTex), 0o755); err != nil {
 		return TikZResult{}, err
 	}
-	backendCode := state.finalCode
-	if state.generatedTikZ != "" {
-		backendCode = state.generatedTikZ
+	backendCode, err := deliverDrawing(state, dstTex, dstPDF)
+	if err != nil {
+		return TikZResult{}, err
 	}
-	if state.editableTeX != "" {
-		editable := strings.TrimSuffix(dstTex, ".tex") + ".luadraw.tex"
-		if err := os.WriteFile(editable, []byte(state.editableTeX), 0644); err != nil {
-			return TikZResult{}, err
-		}
-		if strings.EqualFold(filepath.Ext(state.lastSource), ".lua") {
-			if err := os.WriteFile(strings.TrimSuffix(dstTex, ".tex")+".lua", []byte(state.finalCode), 0644); err != nil {
-				return TikZResult{}, err
-			}
-		}
+	standaloneCode := backendCode
+	if state.drawingMode != "" && (state.sourceLanguage != "luadraw" || state.containsRaster) {
+		standaloneCode = strings.ReplaceAll(backendCode, "{figures/", "{../figures/")
 	}
-	if err := os.WriteFile(dstTex, []byte(buildStandalone(backendCode, engineIsXe)), 0o644); err != nil {
+	if err := os.WriteFile(dstTex, []byte(buildStandalone(standaloneCode, engineIsXe)), 0o644); err != nil {
 		return TikZResult{}, err
 	}
 	if err := copyFile(state.lastPDF, dstPDF); err != nil {
@@ -298,6 +332,9 @@ func RunTikZSession(
 	}
 	result.Submitted = true
 	result.Code = backendCode
+	result.DrawingMode = mode
+	result.SourceLanguage = state.sourceLanguage
+	result.ContainsRaster = state.containsRaster
 	result.Merges = state.merges
 	result.Uncertain = state.uncertain
 	result.PDFPath = dstPDF

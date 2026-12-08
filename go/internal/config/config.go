@@ -335,9 +335,15 @@ type LatexConfig struct {
 	// 并警告（避免 O(n²) 拖住整本书）。未写该键时默认 400。
 	DedupeBucketMax int    `yaml:"dedupe_bucket_max"`
 	DrawingModel    string `yaml:"drawing_model"`
-	StyleModel      string `yaml:"style_model"`
-	ChapterModel    string `yaml:"chapter_model"`
-	ConvertModel    string `yaml:"convert_model"`
+	// DrawingMode 逐本书固定矢量作图会话的绘图后端（compare-figure 0.3.1
+	// 的四策略）：luadraw（默认，LuaDraw .lua 源）、mixed（模型按图在
+	// LuaDraw/Asymptote/原生 LaTeX 里自选）、latex（仅常规 TeX 绘图）、
+	// asymptote（Asy 源）。空/未写 = luadraw；加载时会去空格并转小写，
+	// 非法值在 validatePaths 直接报错（不静默回退）。
+	DrawingMode  string `yaml:"drawing_mode"`
+	StyleModel   string `yaml:"style_model"`
+	ChapterModel string `yaml:"chapter_model"`
+	ConvertModel string `yaml:"convert_model"`
 	// CheckerModel reviews converted chapters (text model, e.g. a
 	// small/fast model from the registry). Empty falls back to
 	// convert_model.
@@ -1344,6 +1350,11 @@ func validatePaths(cfg *Config) error {
 	default:
 		return fmt.Errorf("latex.chapter_granularity 必须为 small/medium/large（当前 %q）", cfg.Latex.ChapterGranularity)
 	}
+	switch cfg.Latex.DrawingMode {
+	case "luadraw", "mixed", "latex", "asymptote":
+	default:
+		return fmt.Errorf("latex.drawing_mode 必须为 luadraw/mixed/latex/asymptote（当前 %q）", cfg.Latex.DrawingMode)
+	}
 	if cfg.Tools.Bash.MaxOutput < 0 {
 		return fmt.Errorf("tools.bash.max_output 不能为负（当前 %d）", cfg.Tools.Bash.MaxOutput)
 	}
@@ -1553,6 +1564,12 @@ func setDefaults(cfg *Config) {
 	defaultSessionTuning(&cfg.Latex.Sessions.Convert)
 	if cfg.Latex.ChapterGranularity == "" {
 		cfg.Latex.ChapterGranularity = "medium"
+	}
+	// drawing_mode：空 = luadraw；其余写法做一次宽容规范化（去空格、小写），
+	// 真正的取值校验在 validatePaths（非法值报错，不静默回退）。
+	cfg.Latex.DrawingMode = strings.ToLower(strings.TrimSpace(cfg.Latex.DrawingMode))
+	if cfg.Latex.DrawingMode == "" {
+		cfg.Latex.DrawingMode = "luadraw"
 	}
 	if cfg.Latex.StyleFix.MaxRounds == 0 {
 		cfg.Latex.StyleFix.MaxRounds = 3

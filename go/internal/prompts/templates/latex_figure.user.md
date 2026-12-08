@@ -1,4 +1,4 @@
-Redraw the attached image with LuaDraw.
+Redraw the attached image using the selected drawing mode.
 
 {ORIGINAL_SIZE}
 {VIEW_BUDGET}
@@ -8,4 +8,4 @@ Its surrounding document context (for correct labels/terminology):
 {CONTEXT}
 ```
 
-Begin: consult luadraw_doc, write the LuaDraw program to figure.lua with write_file, then call compile {path: "figure.lua"}.
+Begin: consult document_search, write editable source with write_file, then compile, inspect, compare_figure and submit.

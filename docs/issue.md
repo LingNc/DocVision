@@ -2660,3 +2660,14 @@ user 轮
   根因：原客户端只有单个凭据，持续 pending 时不能按用户设定切换。
   改：兼容旧 token，新增有序 tokens 与 queue_rotate_after（默认600秒、0关闭），整体连续队列共享计时，超阈值按序循环；新任务使用当前 token，旧 pending 跟进重传，已开始解析保持原凭据。池选择和任务归属以指纹/代次持久化，旧批次保留历史但不会取消。
   验证：离线 HTTP 完整循环、全局计时、并发仅推进一次及续跑绑定测试通过；MinerU/config/CLI race、全量 internal/CLI 测试、全仓 vet 和 CLI 构建全部通过。未调用真实 MinerU API；用户授权将 PDF2MD 运行配置中的四个 token 迁为列表、升级 schema26，其他字段逐项一致并保留原配置备份。
+
+[X][ ] T344. 将 compare-figure 0.3.1 绘图会话能力回迁到既有全书矢量图流水线。
+  根因：旧接入固定 LuaDraw 与单源文档，缺少新版本的四策略、共享经验、局部裁图及会话协议修正。
+  改：以 Go 模块依赖引用 github.com/ai-npee/compare-figure/go v0.3.1（不拷贝上游源码树），接入四后端策略与 document_search/document_note/crop_image，交付编辑源和资产并校验摘要；沿用现有比较、门槛、显式提交、续跑和全书流程，同步 Responses strict 与压缩提醒修正。
+  补记：改为模块引用，删除 go/third_party 与同步脚本；模块只含库代码，资源仍内嵌。全书/章节编译保留进程组超时清理，绘图编译由上游逐命令超时收口。
+  验证：四模式合成图真实编译、原稿交付、裁图恢复与摘要篡改拒绝、文档经验和会话回归通过；全量 internal、全仓 vet、CLI build/help 通过。
+
+[X][ ] T345. 编译超时测试的孤儿判定改成只看自己拉起的进程组，不再按全机 sleep 进程误报。
+  根因：T326 的守护测试用 `pgrep -x sleep` 比较测试前后全机进程集合；本机另有服务每秒都在起 `sleep`（定时脚本、设备重连循环），新起的 pid 被算成"我们的孤儿"，全量与隔离复跑都会随机失败。
+  改：不再抓全机快照，改为 `pgrep -g <本次进程组>`（`Setpgid` 让 `sh` 成为组长、组号即其 pid）并只认 `comm` 精确为 `sleep` 的成员；断言强度不变，真出现组内孤儿照样报错。
+  验证：`go test ./internal/latex/ -run TestRunCmdTimeout -count=3` 三次全过；手工以 `setsid sh -c 'sleep 3 & sleep 3'` 复核 `pgrep -g` 能列出组内两个 sleep，判定仍有效。

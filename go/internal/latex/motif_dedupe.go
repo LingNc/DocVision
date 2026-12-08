@@ -1269,6 +1269,9 @@ func applyMotifArtifacts(tasks []*task, prog map[string]*imageProgress, progDir,
 		p.Class = ClassVector
 		p.Label = leader.Label
 		p.TikzCode = leader.TikzCode
+		p.FigDrawingMode = leader.FigDrawingMode
+		p.FigLanguage = leader.FigLanguage
+		p.FigContainsRaster = leader.FigContainsRaster
 		p.FigPDF = leader.FigPDF
 		p.FigPNG = leader.FigPNG
 		p.FigSVG = leader.FigSVG

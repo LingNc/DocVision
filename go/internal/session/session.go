@@ -638,8 +638,15 @@ func (s *Session) run(opts RunOptions) (string, error) {
 		// Replace the previous reminder in place: the history stays short
 		// and the prefix before it is untouched, so prompt caching keeps
 		// working while the countdown stays accurate.
-		msg := ChatMessage{Role: "user", Content: text}
-		if reminderIdx >= 0 && reminderIdx < len(s.messages) {
+		msg := ChatMessage{Role: "user", Content: text, roundBudget: true}
+		// The index is NOT enough on its own: compact() rebuilds s.messages
+		// (system + task + note + kept tail), so a remembered index can stay
+		// in bounds while pointing at a DIFFERENT message — the in-place
+		// replace would then silently overwrite a retained tail message or
+		// the compaction note with the budget text. Only replace a message
+		// that is verifiably the old reminder; otherwise append a fresh one.
+		// (compare-figure 0.3.1 fix; regression: round_budget_reminder_test.go)
+		if reminderIdx >= 0 && reminderIdx < len(s.messages) && s.messages[reminderIdx].roundBudget {
 			s.messages[reminderIdx] = msg
 			return
 		}

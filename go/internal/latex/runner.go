@@ -79,12 +79,13 @@ func filterFiles(mdFiles []string, selected []string) []string {
 // FigureEnv carries the document context a figure session needs for
 // cross-page merge decisions (neighbour images + their text).
 type FigureEnv struct {
-	MDContent  string // full markdown of the current document
-	CurrentImg string // image path (as in markdown) being drawn
-	ImagesDir  string // absolute images root for view_image
-	MaxUp      int    // image_context expansion caps (from options.max_window_*)
-	MaxDown    int
-	OutputLang string // {OUTPUT_LANG} placeholder value (options.output_language)
+	DrawingMode string
+	MDContent   string // full markdown of the current document
+	CurrentImg  string // image path (as in markdown) being drawn
+	ImagesDir   string // absolute images root for view_image
+	MaxUp       int    // image_context expansion caps (from options.max_window_*)
+	MaxDown     int
+	OutputLang  string // {OUTPUT_LANG} placeholder value (options.output_language)
 	// CurrentImgAbs is the absolute path of the source bitmap: the view
 	// tool measures its printed size (mm/dpi) from the MinerU parse so the
 	// model can keep the original scale.
@@ -144,31 +145,34 @@ func (r *Runner) outputLang() string {
 
 // imageProgress is the per-image persisted state (断点续传).
 type imageProgress struct {
-	Key              string   `json:"key"`
-	MDName           string   `json:"md"`
-	ImgPath          string   `json:"img"`
-	Class            string   `json:"class,omitempty"`
-	Label            string   `json:"label,omitempty"`
-	Reason           string   `json:"class_reason,omitempty"`
-	Status           string   `json:"status"` // classified | done | error
-	Content          string   `json:"content,omitempty"`
-	TikzCode         string   `json:"tikz_code,omitempty"`
-	FigPDF           string   `json:"figure_pdf,omitempty"`
-	FigPNG           string   `json:"figure_png,omitempty"`
-	FigSVG           string   `json:"figure_svg,omitempty"`
-	Kept             bool     `json:"original_kept,omitempty"`
-	SVGFail          bool     `json:"svg_failed,omitempty"`         // vector ok but dvisvgm failed (degraded to PNG/PDF link)
-	Styled           bool     `json:"styled,omitempty"`             // styled-text image (needs book-level restyle)
-	StyleNote        string   `json:"style_note,omitempty"`         // what the styling looks like
-	Absorbed         bool     `json:"absorbed,omitempty"`           // cross-page continuation merged into an earlier figure
-	MergedRefs       []string `json:"merged_refs,omitempty"`        // refs absorbed by THIS combined figure
-	EquivalentTo     string   `json:"equivalent_to,omitempty"`      // verified canonical task key; never an absorbed ref
-	DedupeChecked    bool     `json:"dedupe_checked,omitempty"`     // AI reviewed (including rejected members)
-	DedupeLeaderHash string   `json:"dedupe_leader_hash,omitempty"` // source bytes at time of equivalence verification
-	DedupeSourceHash string   `json:"dedupe_source_hash,omitempty"` // invalidates verdict if original bytes change
-	DedupeVersion    string   `json:"dedupe_version,omitempty"`
-	SharedTex        string   `json:"shared_tex,omitempty"` // raw reusable body (not standalone)
-	Error            string   `json:"error,omitempty"`
+	Key               string   `json:"key"`
+	MDName            string   `json:"md"`
+	ImgPath           string   `json:"img"`
+	Class             string   `json:"class,omitempty"`
+	Label             string   `json:"label,omitempty"`
+	Reason            string   `json:"class_reason,omitempty"`
+	Status            string   `json:"status"` // classified | done | error
+	Content           string   `json:"content,omitempty"`
+	TikzCode          string   `json:"tikz_code,omitempty"`
+	FigDrawingMode    string   `json:"fig_drawing_mode,omitempty"`
+	FigLanguage       string   `json:"fig_source_language,omitempty"`
+	FigContainsRaster bool     `json:"fig_contains_raster,omitempty"`
+	FigPDF            string   `json:"figure_pdf,omitempty"`
+	FigPNG            string   `json:"figure_png,omitempty"`
+	FigSVG            string   `json:"figure_svg,omitempty"`
+	Kept              bool     `json:"original_kept,omitempty"`
+	SVGFail           bool     `json:"svg_failed,omitempty"`         // vector ok but dvisvgm failed (degraded to PNG/PDF link)
+	Styled            bool     `json:"styled,omitempty"`             // styled-text image (needs book-level restyle)
+	StyleNote         string   `json:"style_note,omitempty"`         // what the styling looks like
+	Absorbed          bool     `json:"absorbed,omitempty"`           // cross-page continuation merged into an earlier figure
+	MergedRefs        []string `json:"merged_refs,omitempty"`        // refs absorbed by THIS combined figure
+	EquivalentTo      string   `json:"equivalent_to,omitempty"`      // verified canonical task key; never an absorbed ref
+	DedupeChecked     bool     `json:"dedupe_checked,omitempty"`     // AI reviewed (including rejected members)
+	DedupeLeaderHash  string   `json:"dedupe_leader_hash,omitempty"` // source bytes at time of equivalence verification
+	DedupeSourceHash  string   `json:"dedupe_source_hash,omitempty"` // invalidates verdict if original bytes change
+	DedupeVersion     string   `json:"dedupe_version,omitempty"`
+	SharedTex         string   `json:"shared_tex,omitempty"` // raw reusable body (not standalone)
+	Error             string   `json:"error,omitempty"`
 	// FigMinOverlap 是这张图的提交门槛覆盖值（0 = 用 latex.figure_check 的全局值，
 	// 负数是"这张图不卡门槛"）：网页上逐图可改（T307）。
 	FigMinOverlap float64 `json:"fig_min_overlap,omitempty"`
@@ -558,7 +562,7 @@ func (r *Runner) RunImages(opts ImagesOptions) error {
 		}
 	}
 
-	compErr := r.comp.FigureAvailable()
+	compErr := r.comp.DrawingAvailable(cfg.Latex.DrawingMode)
 	if compErr != nil {
 		r.log.LogWarning(0, "LaTeX 工具链不可用，vector 图像将回退为保留原图:", compErr)
 	}
@@ -1525,7 +1529,7 @@ func (r *Runner) processVectorImage(mf *mdFile, t *task, pp *imageProgress, outD
 	dstPDF := filepath.Join(outDir, "figures", name+".pdf")
 	dstPNG := filepath.Join(outDir, "figures", name+".png")
 
-	env := FigureEnv{MDContent: mf.content, CurrentImg: t.imgPath, ImagesDir: r.cfg.Paths.ImagesDir, MaxUp: r.cfg.Options.MaxWindowUp, MaxDown: r.cfg.Options.MaxWindowDown, OutputLang: r.outputLang(),
+	env := FigureEnv{DrawingMode: r.cfg.Latex.DrawingMode, MDContent: mf.content, CurrentImg: t.imgPath, ImagesDir: r.cfg.Paths.ImagesDir, MaxUp: r.cfg.Options.MaxWindowUp, MaxDown: r.cfg.Options.MaxWindowDown, OutputLang: r.outputLang(),
 		CurrentImgAbs: imgFile, ViewImageMax: r.cfg.ViewImageMax(), ViewPDFMax: r.cfg.ViewPDFMax(), ViewWarnRatio: r.cfg.ViewWarnRatio()}
 	// 提交门槛（T307）：全局取 latex.figure_check，本图可用 fig_min_overlap 覆盖
 	// （网页上改的那个数）；<=0 表示这一条不卡。
@@ -1584,6 +1588,9 @@ func (r *Runner) processVectorImage(mf *mdFile, t *task, pp *imageProgress, outD
 	if !res.Resumed {
 		pp.FigRequeued = "" // 画完了，门槛排队的记号作废（T316）
 		pp.TikzCode = res.Code
+		pp.FigDrawingMode = res.DrawingMode
+		pp.FigLanguage = res.SourceLanguage
+		pp.FigContainsRaster = res.ContainsRaster
 		// 门槛成绩与"尽力还原"标记：粘性记在进度里，之后不再自动重画（T307）。
 		pp.FigBestOverlap = res.BestOverlap
 		pp.FigScaleDev = res.ScaleDev
@@ -1790,6 +1797,9 @@ func (r *Runner) embedBlock(p *imageProgress, mdName, outDir string) string {
 				}
 				rel, ok := r.copyOriginalImage(p, mdName, outDir)
 				head := "<!-- DOCVISION-VECTOR: " + mdCommentSafe(label)
+				if p.FigContainsRaster {
+					head += " | contains_raster=true (local reference crop)"
+				}
 				if !ok {
 					// 曾经这里直接 return 代码块，注释与 LINK 一起消失：
 					// 下游靠注释把"这张原图在哪"贴回 doc_index/转换会话，

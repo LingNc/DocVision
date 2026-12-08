@@ -78,6 +78,11 @@ func liveToolNames(t *testing.T) map[string]string {
 			}
 		}
 	}
+	// These adapters derive names from the shared library or an alias field;
+	// their Name methods cannot be discovered by the literal-return scan.
+	for _, tool := range []interface{ Name() string }{&DocumentTool{}, &DocumentNoteTool{}, &drawingHarnessTool{ToolName: "crop_image"}} {
+		out[tool.Name()] = "drawing_backend.go"
+	}
 	if len(out) < 10 {
 		t.Fatalf("只找到 %d 个工具名，扫描逻辑可能失效", len(out))
 	}

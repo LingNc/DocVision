@@ -11,9 +11,26 @@
    - `text`：样式化文本（如美化题号）→ 走"只提取图中可见文本"的专用提示词（公式→LaTeX、表格→Markdown 表格，无文字则保留原图），纯文本嵌入正文（无 `[AI]`/`[IMG_TYPE]` 标记）
    - `vector`：函数图像/立体结构/流程图等可矢量重绘图形 → 进入作图流程
    - `raster`：照片/截图等 → 保留原图链接（`insert_image_description: true` 时才嵌入可读解释文本）
-2. **作图 AI**（`models.drawing`）在独立会话中用 **LuaDraw** 重绘：`luadraw_doc` 查官方手册/API/示例 → `write_file` 写 `figure.lua`（也接受官方 `luadraw` 环境 TeX）→ `compile` → `view_pdf` → `compare_figure` → `submit`。实际试编译后优先 LuaLaTeX；不可用时独立 Lua/texlua 脚本生成 TikZ，再用 XeLaTeX/pdfLaTeX 编译，全书 `latex.compile.engine` 不必修改。交付同时保留 `.lua` 与自包含 `.luadraw.tex` 编辑源，`tikz/*.tex` 和 Markdown 围栏使用生成 TikZ 供后续排版。`luadraw_doc` 支持 search/read/view/list/find/grep/frequent；索引与高频段落共用 `<图片阶段输出>/luadraw-doc-cache/`，PDF 预览在各自会话工作区。`image_context`/`view_image`、跨页续片合并、数值提交门槛继续生效；已完成图沿用，旧 TikZ 未完成会话仍可续跑。
+2. **作图 AI**（`models.drawing`）按 `latex.drawing_mode` 选择绘图库：`document_search` 查官方手册/API/示例 → `write_file` 写可编辑源 → `compile` → `view_pdf` → `compare_figure` → `submit`。默认仍是 LuaDraw；LuaLaTeX 优先、独立 Lua/texlua 转 TikZ 回退，全书 `latex.compile.engine` 独立。旧 `luadraw_doc` 保留兼容入口，已完成图沿用，旧 TikZ 未完成会话仍可续跑。四种策略、共享经验和交付形态见下文。
 3. 编译产物转 SVG 后以 `![label](figures/*.svg)` 嵌入 Markdown（SVG 不可用时退 PNG/PDF 链接）；矢量转换失败时回退保留原图并输出警告日志
 4. 档位2 输出**不含任何 `<!-- DOCVISION-* -->` 注释**，矢量回退与 SVG 失败只记日志与 `progress.json`
+
+## 绘图策略与可编辑交付（T344）
+
+配置 `latex.drawing_mode`，绘图语言与 `compile.engine`（auto/lualatex/xelatex/pdflatex）分开选择；全书引擎仍取 `latex.compile.engine`。策略按项目运行配置生效，未完成会话已记录策略时不允许中途切换；完成的旧图不会因改配置而自动重画。
+
+| 策略 | 编辑源 | 全书内使用 |
+| --- | --- | --- |
+| `luadraw`（默认） | `figure.lua` 或真实 luadraw 环境 TeX | 纯矢量使用生成 TikZ |
+| `mixed` | 每图自选 LuaDraw、Asymptote、原生 LaTeX 的一种 | 按所选语言交付 |
+| `latex` | `figure.tex`，原生 TikZ/PGFPlots 等 | 已确认的 PDF |
+| `asymptote` | `figure.asy` 或真实 asy 环境 TeX | 已确认的 PDF，全书编译不需要运行 Asy |
+
+`document_search` 支持 search/read/view/list/find/grep/frequent，按 `source=luadraw/asymptote/experience` 过滤，输出紧凑 v2 定位；源码与 PDF 的相关位置来自文本匹配，并非 SyncTeX 精确映射。源码指定行读取的默认正文预算为 65536 字符；PDF 的 bbox/图片/百分比 region 按需请求。索引和高频段落共用 `<图片阶段输出>/drawing-doc-cache/index/`，启动均衡摘录不增加使用计数，预览在各自会话工作区。`document_note` 在 `drawing-doc-cache/knowledge/notes/` 保存可检索的共享经验，支持 create/list/read/update/delete/restore，更新、删除和恢复都要求最新 revision；官方资源不可通过笔记工具修改。笔记只保存已验证的通用方法，不存任务私有资料。
+
+`crop_image` 只允许从当前参考图裁取无法用几何重建的局部细节，生成 `media/embedded/crop-*`；不准用预览、外部图片或整张原图替代重画。限制为每图最多 12 个登记资产、单图最多 800 万像素、边长至少 8 像素、裁区小于原图面积的 90%。引用必须与登记路径和摘要一致。含裁图的图通过 PDF 入书，明确记为 `contains_raster=true`，不能称为纯矢量。
+
+`tikz/<name>.editable.tex` 保留自包含编辑稿，Lua/Asy 原稿另存 `.lua`/`.asy`，引用的局部图片随 `tikz/media/embedded/` 一起交付；`.drawing.json` 记录绘图策略、源语言、是否含位图及图片摘要。旧 `.luadraw.tex` 编辑稿命名改为 `.editable.tex`。纯 LuaDraw 的 `tikz/<name>.tex` 与 Markdown 围栏继续使用生成 TikZ；原生 LaTeX、Asymptote、含局部图片的图使用 `\includegraphics{figures/<name>.pdf}`，几何编辑从独立编辑稿进行。提交前复核资产摘要，续跑按已交付收账时也校验随稿图片，缺失或改动不能沿用成绩；数值比较、实时门槛、显式提交与跨页合并维持原判据。
 
 **档位 1（`latex.level: 1`）—— 全书 LaTeX**
 
@@ -162,7 +179,7 @@ docvision latex --only chapter_004_child_01 --project 概率论-2026
 - 处理完请求文件改名成 `.done.json` 留档；同一章排队多条也只重跑一次；
 - 想完全关掉这些写入口，用 `docvision sessions --no-retry`。
 
-需要本地 TeX 发行版与 poppler-utils（`pdftoppm`/`pdfinfo`/`pdftotext`）。LuaDraw 3.7 运行库与手册已内嵌，首次解包到用户缓存 `docvision/luadraw/3.7-<资源摘要>/`；需系统具备 TikZ/standalone 等 TeX 依赖。绘图优先使用实际试编译可用的 `lualatex`；否则需要 `texlua`/`lua5.4`/`lua` 之一及 `xelatex`/`pdflatex` 之一，全书仍按 `latex.compile.engine` 编译。全书多文件构建优先用 `latexmk`（缺失时退回两遍编译）；矢量图转 SVG 按 `dvisvgm → pdftocairo → mutool → inkscape` 依次尝试，任一可用即可；会话 bash 沙箱用 bubblewrap（缺失时自动回退普通 shell 并记警告）。`docvision init` 的基础检查仍报告 xelatex / pdftoppm / mmdc；绘图阶段另做 LuaDraw 能力探测。
+需要本地 TeX 发行版与 poppler-utils（`pdftoppm`/`pdfinfo`/`pdftotext`）。LuaDraw 3.7 运行库、Asymptote 3.16 官方文档与示例已内嵌（不含 asy 可执行文件），首次解包到用户缓存 `docvision/luadraw/3.7-<资源摘要>/`；绘图库代码本身是普通 Go 模块依赖（`github.com/ai-npee/compare-figure/go v0.3.1`，校验值在 `go.sum`），仓库不携带其源码树，构建时由 Go 模块代理取得；需系统具备 TikZ/standalone 等 TeX 依赖。LuaDraw 绘图优先使用实际试编译可用的 `lualatex`；否则需要 `texlua`/`lua5.4`/`lua` 之一及 `xelatex`/`pdflatex` 之一，全书仍按 `latex.compile.engine` 编译。全书多文件构建优先用 `latexmk`（缺失时退回两遍编译）；矢量图转 SVG 按 `dvisvgm → pdftocairo → mutool → inkscape` 依次尝试，任一可用即可；会话 bash 沙箱用 bubblewrap（缺失时自动回退普通 shell 并记警告）。`docvision init` 的基础检查仍报告 xelatex / pdftoppm / mmdc；绘图阶段按 drawing_mode 探测工具链；原生 LaTeX 需要可用 TeX 引擎，Asymptote 另需安装 `asy`，mixed 可在已安装的后端中选择。探测失败按原有机制记录原因并保留原图。
 
 ## 清理与重跑（辅助脚本）
 

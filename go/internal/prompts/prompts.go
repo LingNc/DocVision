@@ -117,6 +117,11 @@ var retiredNames = []string{
 }
 
 var registry = []Template{
+	{Name: "drawing_figure.system", File: "drawing_figure.system.md", Vars: []string{"OUTPUT_LANG", "MAX_ROUNDS", "ENVIRONMENT"}, MustMention: []string{"document_search", "document_note", "crop_image", "compile", "submit"}},
+	{Name: "luadraw_figure.system", File: "luadraw_figure.system.md", Vars: []string{"LUADRAW_VERSION", "OUTPUT_LANG", "MAX_ROUNDS", "ENVIRONMENT"}, MustMention: []string{"document_search", "document_note", "crop_image", "compile", "submit"}},
+	{Name: "mixed_figure.policy", File: "mixed_figure.policy.md"},
+	{Name: "native_latex_figure.policy", File: "native_latex_figure.policy.md"},
+	{Name: "asymptote_figure.policy", File: "asymptote_figure.policy.md"},
 	{
 		Name: DedupeSystem, File: "latex_dedupe.system.md",
 		MustMention: []string{"bash", "read_file", "grep", "view_image", "compare_images", "motif_groups", "submit"},
